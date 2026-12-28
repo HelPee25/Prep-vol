@@ -1,0 +1,171 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Préparation de vol — NOTAM</title>
+<meta name="claude:search" content="Lecteur de dossier NOTAM SOFIA pour pilotes : import du PDF, comptage de contrôle, carte, curseur horaire et masquage des NOTAM.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#eef2f4;--card:#fff;--ink:#14263a;--line:#c5d0d8;--act:#b0206b;--chk:#a85d00;--off:#677785;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1b27;--card:#172736;--ink:#e6eef4;--line:#34495c;--act:#ff6fb5;--chk:#ffb547;--off:#95a7b6;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1b27;--card:#172736;--ink:#e6eef4;--line:#34495c;--act:#ff6fb5;--chk:#ffb547;--off:#95a7b6;color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:12px}
+h1{font-size:1.25rem}button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px;max-width:100%}
+#map{height:55vh;background:#dce6df;border:1px solid var(--line);position:relative;overflow:hidden;z-index:0;color:#123}
+.leaflet-pane,.leaflet-tile,.leaflet-marker-icon,.leaflet-pane>svg,.leaflet-tile-container,.leaflet-zoom-box{position:absolute;left:0;top:0}.leaflet-tile{width:256px;height:256px;visibility:hidden}.leaflet-tile-loaded{visibility:visible}.leaflet-overlay-pane{z-index:4}.leaflet-tooltip-pane{z-index:6}.leaflet-tooltip{position:absolute;background:#fff;padding:1px 5px;white-space:nowrap}.leaflet-interactive{cursor:pointer}.leaflet-control{position:absolute;right:4px;bottom:2px;z-index:8;font-size:11px}.leaflet-top,.leaflet-bottom{position:static}.leaflet-overlay-pane svg{max-width:none}
+#ctl{padding:10px;border:2px solid var(--line);border-radius:6px;background:var(--card)}#ctl.bad{border-color:red;color:red;font-weight:700}
+details{background:var(--card);border-left:5px solid var(--act);margin:6px 0;padding:8px}details.chk{border-color:var(--chk)}details.off{border-color:var(--off)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center}
+#map{touch-action:none}summary{touch-action:pan-y;user-select:none}
+#sheet,#toast{position:fixed;left:0;right:0;z-index:1000;background:var(--bg);border-top:3px solid var(--ink);padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}#sheet{bottom:0;max-height:60%;overflow:auto}#toast{bottom:0;z-index:1001}
+.sw{position:relative;margin:6px 0;background:#c62828;color:#fff;overflow:hidden;font-weight:700}.sw>details{position:relative;margin:0;color:var(--ink)}
+.bin{position:absolute;top:14px;left:12px}.bin+.bin{left:auto;right:12px}
+#mw{position:relative}#pop{position:absolute;left:8px;bottom:8px;width:min(300px,calc(100% - 16px));max-height:75%;overflow:auto;z-index:20;background:var(--card);border:2px solid var(--ink);border-radius:6px;font-size:13px}
+#pop>div{padding:6px 8px;border-top:1px solid var(--line)}#pop button{padding:2px 8px}
+</style></head><body><main>
+<h1>Préparation de vol : NOTAM</h1>
+<p>Aide à la lecture. SOFIA-Briefing reste la référence.</p>
+<label>Dossier SOFIA (PDF) <input type="file" id="file" accept="application/pdf"></label>
+<div class="row" id="manual" hidden><label>Départ (UTC) <input type="datetime-local" id="dep"></label><label>Durée (min) <input type="number" id="dur" min="0" style="width:6em"></label></div>
+<div id="ctl">Importez un dossier pour commencer.</div>
+<div id="mw"><div id="map"></div><div id="pop" hidden></div></div>
+<p>Cercles de la ligne Q : <b>positions approximatives</b>, pas les contours réels. Fond provisoire.</p>
+<div id="zinfo"></div><div class="row"><select id="view"></select></div><div id="list"></div><div class="row"><button id="exp">Sauvegarder mes NOTAM masqués</button><label>Restaurer une sauvegarde <input type="file" id="imp" accept=".json"></label></div>
+</main><div id="sheet" hidden></div><div id="toast" hidden></div><script>
+//PARSER
+function parse(txt){
+ const head=(txt.match(/Date et Heure de production[\s\S]*?(?=SIA France|$)/)||[''])[0];
+ const body=txt.replace(head,'').split('\n').filter(l=>!/^\s*SIA France/.test(l)).join('\n');
+ const re=/^\s*([A-Z]{4}-[A-Z]\d{4}\/\d{2})\s*$/gm,m=[...body.matchAll(re)];
+ const date=s=>{const a=s&&s.match(/(\d\d) (\d\d) (\d{4}) (\d\d):(\d\d)/);return a?Date.UTC(a[3],a[2]-1,a[1],a[4],a[5]):null};
+ const list=m.map((x,i)=>{
+  let r=body.slice(x.index+x[0].length,m[i+1]?m[i+1].index:body.length).trim().split('\n');
+  while(r.length&&/^(INSTALLATIONS|SERVICES|AIRE DE|BALISAGE$|OBSTACLES$|PROCÉDURES|ORGANISATION|RESTRICTIONS DE|AVERTISSEMENTS|AUTRES INFORMATIONS|AIDES À|EN-ROUTE|AÉRODROMES|BORDEAUX$|BREST$|REIMS$|MARSEILLE$|BORDEAUX$|LF[A-Z]{2} [A-ZÉ -]+$)|LF[A-Z]{2} FIR /.test(r[r.length-1].trim()))r.pop();
+  const s=r.join('\n'),d=s.match(/DU:\s*([\d :]+?)\s*AU:\s*(PERM|[\d :]+)/),q=s.match(/Q\)[^\n]*?(\d{2})(\d{2})([NS])(\d{3})(\d{2})([EW])(\d{3})/),fl=s.match(/Q\)[^\n]*?\/\s*(\d{3})\/(\d{3})/),e=s.slice(s.indexOf('E)'));
+  return {id:x[1],s,a:d?date(d[1]):null,b:d?(d[2]==='PERM'?Infinity:date(d[2])):null,
+   lat:q?(+q[1]+q[2]/60)*(q[3]==='S'?-1:1):null,lon:q?(+q[4]+q[5]/60)*(q[6]==='W'?-1:1):null,r:q?+q[7]:null,
+   ad:(s.match(/^A\)\s*([A-Z]{4})\s*$/m)||[])[1],
+   alt:/^F\)/m.test(s)?(s.match(/^F\)\s*(.+)$/m)[1]+' à '+(s.match(/^G\)\s*(.+)$/m)||[,'?'])[1]):(fl?`FL${fl[1]} à FL${fl[2]}`:'à lire'),
+   chk:/^D\)/m.test(s)||/HOR|ACTIV|SUP AIP|\d{4}-\d{4}|SR|SS/.test(e),
+   sup:[...new Set([...s.matchAll(/SUP AIP (?:AIRAC )?(\d{1,3})\/(\d\d)\b/g)].map(y=>y[1].padStart(3,'0')+'/20'+y[2]))]}});
+ const count=r=>(body.match(r)||[]).length;
+ const h=k=>(head.match(new RegExp(k+'[^\\n]*\\n\\s*([^\\n]+)'))||[,''])[1].trim();
+ return {list,q:count(/^\s*Q\)/gm),du:count(/^\s*DU:/gm),uniq:new Set(list.map(n=>n.id)).size,
+  prod:h('production'),dep:date((h('de départ').match(/[\d-]+ [\d:]+/)||[''])[0].replace(/-/g,' ')),dur:h('Durée'),
+  route:[(head.match(/^Départ\s+([A-Z]{4})/m)||[])[1],...((head.match(/Points tournants\s+((?:[A-Z]{4}\b[,\s]*)+)/)||[,''])[1].match(/LF[A-Z]{2}/g)||[]),(head.match(/^Destination\s+([A-Z]{4})/m)||[])[1]]}
+}
+//END
+const DAYS=['DIM','LUN','MAR','MER','JEU','VEN','SAM'],DN='(?:LUN|MAR|MER|JEU|VEN|SAM|DIM)',MOIS=['JAN','FEV','MAR','AVR','MAI','JUN','JUL','AOU','SEP','OCT','NOV','DEC'];
+const hm=m=>String(m/60|0).padStart(2,'0')+':'+String(Math.round(m%60)).padStart(2,'0'),min=t=>+t.slice(0,2)*60+ +t.slice(2);
+function sun(t,lat,lon,rise){const d=(t-Date.UTC(new Date(t).getUTCFullYear(),0,0))/864e5|0,g=2*Math.PI/365*(d-1),r=Math.PI/180,
+ dec=.006918-.399912*Math.cos(g)+.070257*Math.sin(g)-.006758*Math.cos(2*g)+.000907*Math.sin(2*g),eq=229.18*(.000075+.001868*Math.cos(g)-.032077*Math.sin(g)-.014615*Math.cos(2*g)-.04089*Math.sin(2*g)),
+ ha=Math.acos(Math.cos(90.833*r)/Math.cos(lat*r)/Math.cos(dec)-Math.tan(lat*r)*Math.tan(dec))/r;return 720-4*(lon+(rise?ha:-ha))-eq}
+function verdict(ranges,a,b){const s=new Date(a).getUTCHours()*60+new Date(a).getUTCMinutes(),e=s+(b-a)/6e4;
+ return e<1440?(ranges.some(r=>r[0]<=e&&r[1]>=s)?'':' — hors de vos heures de vol'):''}
+const ranges=x=>[...x.matchAll(/\b(\d{4})-(\d{4})\b/g)].filter(m=>[m[1],m[2]].every(t=>t<='2400'&&t.slice(2)<'60')&&!(t=>t)(m[1].startsWith('20')&&+m[2]===+m[1]+1)).map(m=>[min(m[1]),min(m[2])]);
+const fr=r=>r.map(x=>x[0]===0&&x[1]>=1439?'H24':hm(x[0])+'-'+hm(x[1])).join(', ');
+function sched(n,a,b){
+ const D=(n.s.match(/^D\)\s*([\s\S]*?)(?=^E\))/m)||[])[1],E=(n.s.split(/^E\)/m)[1]||'').split(/^F\)/m)[0].trim();
+ if(D){const t=D.trim(),m=t.match(/^SR(?:\s*(MINUS|PLUS)(\d+))?-SS(?:\s*(MINUS|PLUS)(\d+))?$/);
+  if(m&&n.lat!=null){const r=[[sun(a,n.lat,n.lon,1)+(m[1]?(m[1]==='PLUS'?1:-1)*m[2]:0),sun(a,n.lat,n.lon,0)+(m[3]?(m[3]==='PLUS'?1:-1)*m[4]:0)]];return `${t} (environ ${fr(r)})${verdict(r.map(x=>[x[0]-30,x[1]+30]),a,b)}`}
+  const r=ranges(t);return r.length&&/^[\d\s,-]+$/.test(t)?fr(r)+verdict(r,a,b):t}
+ if(!ranges(E).length&&/\b(LUN|MAR|MER|JEU|VEN|SAM|DIM)\b[^\n]*\b\d{4}\b/.test(E))return E.replace(/\s+/g,' ');
+ if(!ranges(E).length){if(/\b(HX|SR)\b/.test(E))return E.replace(/\s+/g,' ');
+  return /SUP AIP|ACTIVABLE|ACTIVEE/.test(E)?'H24 (activation : voir SUP AIP ou NOTAM)':'H24'}
+ const lines=E.split('\n'),spec=new RegExp(`^[-. ]*(${DN}(?:[ ,-]+${DN})*)\\s*:(.*)$`),stop=/^[-. ]*(EN DEHORS|AUTRES|AVEC|PAS DE|DEC \d|EXTENSION)/;
+ const d=new Date(a),wd=d.getUTCDay(),dd=d.getUTCDate(),mo=MOIS[d.getUTCMonth()],W=i=>(i+6)%7;
+ let seg=null,cur=null,found=false;
+ for(const l of lines){const m=l.match(spec);
+  if(m){found=true;const k=m[1].match(new RegExp(`${DN}(?:\\s*-\\s*${DN})?`,'g'));
+   const hit=k.some(p=>{const[x,y=x]=p.split('-').map(z=>W(DAYS.indexOf(z.trim())));return W(wd)>=x&&W(wd)<=y});
+   cur=hit?[m[2]]:null;if(hit)seg=cur}else if(stop.test(l))cur=null;else if(cur)cur.push(l)}
+ const special=lines.find(l=>new RegExp(`^[-. ]*${mo} 0?${dd}\\s*:`).test(l)),other=E.match(/AUTRES JOURS\s*:\s*([^\n]+)/);
+ const day=DAYS[wd]+' '+String(dd).padStart(2,'0')+'/'+String(d.getUTCMonth()+1).padStart(2,'0')+' : ';
+ if(special){const t=special.split(':').slice(1).join(':').trim(),r=ranges(t);return day+(r.length?fr(r)+verdict(r,a,b):t)}
+ if(seg){const t=seg.join(' ').trim(),[base,...ex]=t.split('SAUF'),x=ex.join(' ').replace(/\d{4}-\d{4}/g,' ');
+  const listed=[...x.matchAll(/\b(\d\d)(?:-(\d\d))?\b/g)].some(m=>dd>=+m[1]&&dd<=+(m[2]||m[1]));
+  const r=ranges(base);
+  if(listed||/NIVEAU/.test(t)||!r.length)return day+(listed?'exception possible ce jour : ':'')+t.replace(/\.$/,'');
+  return day+fr(r)+verdict(r,a,b)}
+ if(found&&other)return day+other[1].trim();
+ return E.length<300?E.replace(/\s+/g,' '):lines.filter(l=>/\d{4}-\d{4}|NON ASSURE|INDISPONIBLE|SAUF|H24|HX/.test(l)).join(' / ')}
+const $=i=>document.getElementById(i),esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const load=k=>{try{return JSON.parse(localStorage.getItem(k))||{}}catch(e){return{}}},save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){alertBox('Mémorisation impossible sur cet appareil.')}};
+const alertBox=t=>{$('ctl').textContent=t;$('ctl').className='bad'};
+let D=null,hidden=load('masques'),links=load('supaip'),map,layer;
+const names={map:'Sur la carte',gen:'Généraux et non placés',out:'Hors créneau',hrs:'Hors horaires d’activité (non affichés sur la carte)',obs:'Obstacles (non affichés sur la carte)',mask:'Masqués par vous'};
+try{map=(L.Draggable.prototype.options.clickTolerance=12,L).map('map',{zoomAnimation:false,fadeAnimation:false}).setView([45,.5],7);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);layer=L.layerGroup().addTo(map);map.on('click',e=>tap(e))}catch(e){$('map').textContent='Carte indisponible : utilisez la liste.'}
+function times(){const a=Date.parse($('dep').value+'Z'),d=+$('dur').value*60000;return[a,a+d]}
+const bucket=n=>{const[a,b]=times();if(hidden[n.id])return'mask';if(n.a!=null&&n.b!=null&&!isNaN(a)&&(n.a>b||n.b<a))return'out';if(/Q\)[^\n]*?\bQO[BL]/.test(n.s))return'obs';if(/hors de vos heures de vol$/.test(sched(n,a,b)))return'hrs';return n.lat==null||n.r>=100?'gen':'map'};
+// adresses relevées sur la liste du SIA mise à jour le 24/12/2026
+const SIA={'065/2025':14634691,'207/2025':15016226,'041/2026':15032760,'053/2026':15038332,'055/2026':15038336,'062/2026':15038352,'077/2026':15043925,'154/2026':15060792,'157/2026':15060798,'162/2026':15066172,'166/2026':15066180,'172/2026':15066198,'179/2026':15077186,'180/2026':15077188,'212/2026':15082877,'246/2026':15094285,'247/2026':15094307,'268/2026':15099825,'269/2026':15099827};
+const pdfUrl=k=>links[k]||(SIA[k]?`https://www.sia.aviation-civile.gouv.fr/documents/download/f/d/${SIA[k]}/`:'');
+const fmt=v=>v===Infinity?'permanent':v==null||isNaN(v)?'?':new Date(v).toISOString().slice(0,16).replace(/(\d+)-(\d+)-(\d+)T/,'$3/$2/$1 ');
+function card(n){const[a,b]=times(),part=n.a>a||n.b<b,st=n.chk||part||n.a==null||n.b==null?'chk':'';
+ const hours=(n.s.match(/^D\)\s*([\s\S]*?)(?=^E\))/m)||[])[1];
+ const sup=n.sup.map(k=>`<p><a target="_blank" rel="noopener" href="${esc(pdfUrl(k)||'https://www.sia.aviation-civile.gouv.fr/documents/supaip/aip/id/6')}">SUP AIP ${k}${pdfUrl(k)?' (PDF)':' (liste du SIA)'}</a>${pdfUrl(k)?'':` <button data-sup="${k}">Coller l’adresse du PDF</button>`}</p><div></div>`).join('');
+ const bin=`<span class="bin">${hidden[n.id]?'↩ Réafficher':'🗑 Masquer'}</span>`;
+ return `<div class="sw">${bin+bin}<details data-id="${n.id}" class="${st}" id="n${n.id.replace(/\W/g,'')}"><summary><b>${n.id}</b> ${n.ad||''} · ${part?'ne couvre qu’une partie du vol':n.chk?'horaires à vérifier':'valide sur tout le vol'}<br>${esc((n.s.split('E)')[1]||n.s).slice(0,90))}</summary><p><b>Validité</b> : ${fmt(n.a)} au ${fmt(n.b)} UTC<br><b>Horaires d’activité</b> : ${esc(sched(n,a,b))}<br><b>Altitudes</b> : ${esc(n.alt)}</p><pre>${esc(n.s)}</pre>${sup}<button data-mask="${n.id}">${hidden[n.id]?'Réafficher':'Ne m’intéresse pas'}</button></details></div>`}
+let near=[],undoId,timer,moreId;
+function brief(n){const e=(n.s.split('E)')[1]||n.s).replace(/\s+/g,' ').trim();
+ const z=e.match(/\b(?:ZRT|ZDT|CTR|TMA|RMZ)\b[^.:(]{0,4}'[^']+'|\bLF-[RDP] ?\d+\w*/);
+ return z?z[0]:(n.ad?n.ad+' : ':'')+e.slice(0,45)+(e.length>45?'…':'')}
+function show(){near=near.filter(n=>!hidden[n.id]);$('pop').hidden=!near.length;
+ $('pop').innerHTML=`<p style="margin:6px 8px"><b>${near.length} NOTAM ici</b> <button data-close="1">Fermer</button></p>`+near.map(n=>{
+  const h=(n.s.match(/^D\)\s*([\s\S]*?)(?=^E\))/m)||[])[1],[a,b]=times();
+  const lim=n.s.match(/^F\)\s*(.+)$/m),top=n.s.match(/^G\)\s*(.+)$/m),fl=n.s.match(/Q\)[^\n]*?\/\s*(\d{3})\/(\d{3})/);
+  return `<div><b>${esc(brief(n))}</b><br>Horaires : ${esc(sched(n,a,b))}${n.a>a||n.b<b?`<br><b>Valide ${fmt(n.a)} au ${fmt(n.b)}</b>`:''}<br>Plancher : ${esc(lim?lim[1]:fl?'FL'+fl[1]:'?')}<br>Plafond : ${esc(top?top[1]:fl?'FL'+fl[2]:'?')}<br><button data-more="${n.id}">Détail</button></div>`}).join('')}
+function tap(e){if(!D)return;const p=map.latLngToContainerPoint(e.latlng);
+ const hit=D.list.filter(n=>bucket(n)==='map'&&p.distanceTo(map.latLngToContainerPoint([n.lat,n.lon]))<=map.latLngToContainerPoint([n.lat+Math.max(n.r,1)/60,n.lon]).distanceTo(map.latLngToContainerPoint([n.lat,n.lon]))+18);
+ $('sheet').hidden=true;if(!hit.length){$('pop').hidden=true;return}near=hit.sort((a,b)=>a.r-b.r);show()}
+function toggle(id){const was=!hidden[id];was?hidden[id]=1:delete hidden[id];save('masques',hidden);render();
+ undoId=id;$('toast').innerHTML=`${id} ${was?'masqué':'réaffiché'} <button data-undo="1">Annuler</button>`;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
+let sw=null,swiped=0;
+const reset=()=>{if(sw)sw.el.style.transform='';sw=null};
+document.addEventListener('pointerdown',e=>{const m=e.target.closest('summary');swiped=0;if(m)sw={el:m.parentElement,x:e.clientX,y:e.clientY}});
+document.addEventListener('pointermove',e=>{if(!sw)return;const x=e.clientX-sw.x;if(Math.abs(x)>15&&Math.abs(x)>2*Math.abs(e.clientY-sw.y))sw.el.style.transform=`translateX(${x}px)`});
+document.addEventListener('pointerup',e=>{if(!sw)return;const x=e.clientX-sw.x,y=e.clientY-sw.y,id=sw.el.dataset.id;reset();if(Math.abs(x)>90&&Math.abs(x)>2*Math.abs(y)){swiped=1;toggle(id)}else if(Math.abs(x)>15)swiped=1});
+document.addEventListener('pointercancel',reset);
+document.addEventListener('click',e=>{if(swiped&&e.target.closest('summary')){e.preventDefault();swiped=0}},true);
+let Z={},maj='';
+Promise.all(['supaip.json','zones.json'].map(u=>fetch(u,{cache:'no-store'}).then(r=>r.json()))).then(([a,z])=>{maj=a.maj;Z=z;for(const k in a.liens)SIA[k]=+a.liens[k].match(/(\d+)\/?$/)[1];render()}).catch(()=>{});
+function drawZones(ns){const age=maj?(Date.now()-Date.parse(maj))/864e5:99;
+ let h=`<p>${maj?'Table SUP AIP du '+maj:'Table SUP AIP automatique non chargée'}${age>3?' : <b>à vérifier sur le site du SIA</b>':''}</p>`;
+ for(const k of new Set(ns.flatMap(n=>n.sup))){const x=Z[k],modif=ns.some(n=>n.sup.includes(k)&&/COORDON/.test(n.s)),z=x&&!modif?x.zones:[];
+  h+=`<div><a target="_blank" rel="noopener" href="${esc(pdfUrl(k))}">SUP AIP ${k}</a> : ${modif?'<b>coordonnées modifiées par NOTAM, rien n’est tracé</b>':z.length?z.length+' zone(s) tracée(s) sur '+x.total+' rubrique(s)':'aucune zone tracée'}</div>`;
+  z.forEach(o=>L.polygon(o.pts,{color:'#1d5fa8',weight:2,dashArray:'5 5',fill:false}).bindTooltip(esc(`${o.nom} (${k}) ${o.lim} · tracé automatique`),{sticky:true}).addTo(layer))}
+ $('zinfo').innerHTML=h}
+function render(){if(!D)return;
+ const g={map:[],gen:[],out:[],hrs:[],obs:[],mask:[]};D.list.forEach(n=>g[bucket(n)].push(n));
+ const v=$('view').value||'map';$('view').innerHTML=Object.keys(g).map(k=>`<option value="${k}">${names[k]} (${g[k].length})</option>`).join('');$('view').value=v;
+ const N=D.list.length,ok=N&&N===D.q&&N===D.du&&N===D.uniq&&!D.list.some(n=>n.a==null||n.b==null||n.lat==null);
+ $('ctl').className=ok?'':'bad';$('ctl').textContent=(ok?'Contrôle cohérent : ':'ALERTE, vérifiez avec SOFIA : ')+`${N} NOTAM lus (${D.q} lignes Q, ${D.du} lignes DU) = ${g.map.length} carte + ${g.gen.length} généraux + ${g.out.length} hors créneau + ${g.hrs.length} hors horaires + ${g.obs.length} obstacles + ${g.mask.length} masqués. Vol : ${fmt(times()[0])} UTC, ${$('dur').value||'?'} min. Dossier produit le ${D.prod||'date non lue'}.`;
+ $('list').innerHTML=g[v].map(card).join('')||'<p>Aucun NOTAM dans cette liste.</p>';
+ if(!layer)return;layer.clearLayers();drawZones([...g.map,...g.gen,...g.obs]);
+ const pos={};D.list.forEach(n=>{if(n.ad&&n.r<=5&&n.lat!=null)pos[n.ad]=[n.lat,n.lon]});
+ const pts=D.route.filter(c=>pos[c]);L.polyline(pts.map(c=>pos[c]),{color:'#14263a',dashArray:'8 6'}).addTo(layer);
+ pts.forEach(c=>L.circleMarker(pos[c],{radius:3,color:'#14263a'}).bindTooltip(c,{permanent:true}).addTo(layer));
+ [...g.map].sort((a,b)=>b.r-a.r).forEach(n=>{const col=n.chk?'#a85d00':'#b0206b';
+  L.circle([n.lat,n.lon],{radius:Math.max(n.r,1)*1852,color:col,weight:2,fillOpacity:.05,interactive:false}).addTo(layer)});
+ if(!$('pop').hidden)show();if(hidden[moreId])$('sheet').hidden=true
+}
+document.addEventListener('click',e=>{const b=e.target.dataset;
+ if(b.mask)toggle(b.mask);
+ if(b.close){e.target.closest('#pop,#sheet').hidden=true}
+ if(b.more){moreId=b.more;$('sheet').innerHTML='<button data-close="1">Fermer</button>'+card(D.list.find(n=>n.id===moreId));$('sheet').hidden=false;$('sheet').querySelector('details').open=true}
+ if(b.undo){toggle(undoId);$('toast').hidden=true}
+ if(b.sup){const box=e.target.parentElement.nextElementSibling;box.innerHTML=`<input placeholder="https://…" aria-label="Adresse du PDF"> <button data-ok="${b.sup}">Enregistrer</button>`}
+ if(b.ok){const u=e.target.previousElementSibling.value.trim();if(u.startsWith('https://')){links[b.ok]=u;save('supaip',links);render()}}});
+['dep','dur','view'].forEach(i=>$(i).addEventListener('input',render));
+$('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({masques:hidden,supaip:links})],{type:'application/json'}));a.download='notam-masques.json';a.click()};
+$('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.masques)throw 0;Object.assign(hidden,d.masques);Object.assign(links,d.supaip);save('masques',hidden);save('supaip',links);render();alert('Sauvegarde restaurée.')}catch(x){alert('Fichier de sauvegarde illisible.')}};
+$('file').onchange=async e=>{D=null;$('list').innerHTML='';$('sheet').hidden=true;$('pop').hidden=true;try{
+ const pdf=await pdfjsLib.getDocument({data:await e.target.files[0].arrayBuffer()}).promise;let txt='';
+ for(let p=1;p<=pdf.numPages;p++){const c=await(await pdf.getPage(p)).getTextContent();let y=null;
+  for(const i of c.items){if(y!==null&&Math.abs(i.transform[5]-y)>2&&!txt.endsWith('\n'))txt+='\n';txt+=i.str;if(i.str)y=i.transform[5];if(i.hasEOL){txt+='\n';y=null}}txt+='\n'}
+ D=parse(txt);if(!D.list.length)throw 0;
+ const d=D.dur.match(/^(\d\d)(\d\d)$/),okh=D.dep&&d;$('dep').value=D.dep?new Date(D.dep).toISOString().slice(0,16):'';$('dur').value=d?+d[1]*60+ +d[2]:'';$('manual').hidden=!!okh;render();
+ if(!okh){$('ctl').className='bad';$('ctl').textContent='Heure ou durée non lue dans le dossier : saisissez-la ci-dessus. '+$('ctl').textContent}
+ const p=D.list.filter(n=>n.lat!=null&&n.r<100).map(n=>[n.lat,n.lon]);if(map&&p.length)map.fitBounds(p)
+}catch(x){D=null;alertBox('Aucun NOTAM lu dans ce fichier. Vérifiez qu’il s’agit du PDF SOFIA.')}};
+</script></body></html>
