@@ -5,14 +5,15 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
+.leaflet-tooltip{color:#123;white-space:normal;width:200px}
 :root{--bg:#eef2f4;--card:#fff;--ink:#14263a;--line:#c5d0d8;--act:#b0206b;--chk:#a85d00;--off:#677785;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:light}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1b27;--card:#172736;--ink:#e6eef4;--line:#34495c;--act:#ff6fb5;--chk:#ffb547;--off:#95a7b6;color-scheme:dark}}
 :root[data-theme=dark]{--bg:#0f1b27;--card:#172736;--ink:#e6eef4;--line:#34495c;--act:#ff6fb5;--chk:#ffb547;--off:#95a7b6;color-scheme:dark}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:12px}
 h1{font-size:1.25rem}button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px;max-width:100%}
 #map{height:55vh;background:#dce6df;border:1px solid var(--line);position:relative;overflow:hidden;z-index:0;color:#123}
-.leaflet-pane,.leaflet-tile,.leaflet-marker-icon,.leaflet-pane>svg,.leaflet-tile-container,.leaflet-zoom-box{position:absolute;left:0;top:0}.leaflet-tile{width:256px;height:256px;visibility:hidden}.leaflet-tile-loaded{visibility:visible}.leaflet-overlay-pane{z-index:4}.leaflet-tooltip-pane{z-index:6}.leaflet-tooltip{position:absolute;background:#fff;padding:1px 5px;white-space:nowrap}.leaflet-interactive{cursor:pointer}.leaflet-control{position:absolute;right:4px;bottom:2px;z-index:8;font-size:11px}.leaflet-top,.leaflet-bottom{position:static}.leaflet-overlay-pane svg{max-width:none}
 #ctl{padding:10px;border:2px solid var(--line);border-radius:6px;background:var(--card)}#ctl.bad{border-color:red;color:red;font-weight:700}
 details{background:var(--card);border-left:5px solid var(--act);margin:6px 0;padding:8px}details.chk{border-color:var(--chk)}details.off{border-color:var(--off)}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center}
@@ -122,7 +123,7 @@ function toggle(id){const was=!hidden[id];was?hidden[id]=1:delete hidden[id];sav
  undoId=id;$('toast').innerHTML=`${id} ${was?'masqué':'réaffiché'} <button data-undo="1">Annuler</button>`;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
 let sw=null,swiped=0;
 const reset=()=>{if(sw)sw.el.style.transform='';sw=null};
-document.addEventListener('pointerdown',e=>{const m=e.target.closest('summary');swiped=0;if(m)sw={el:m.parentElement,x:e.clientX,y:e.clientY}});
+document.addEventListener('pointerdown',e=>{const m=e.target.closest('.sw summary');swiped=0;if(m)sw={el:m.parentElement,x:e.clientX,y:e.clientY}});
 document.addEventListener('pointermove',e=>{if(!sw)return;const x=e.clientX-sw.x;if(Math.abs(x)>15&&Math.abs(x)>2*Math.abs(e.clientY-sw.y))sw.el.style.transform=`translateX(${x}px)`});
 document.addEventListener('pointerup',e=>{if(!sw)return;const x=e.clientX-sw.x,y=e.clientY-sw.y,id=sw.el.dataset.id;reset();if(Math.abs(x)>90&&Math.abs(x)>2*Math.abs(y)){swiped=1;toggle(id)}else if(Math.abs(x)>15)swiped=1});
 document.addEventListener('pointercancel',reset);
@@ -134,7 +135,8 @@ function drawZones(ns){const age=maj?(Date.now()-Date.parse(maj))/864e5:99;
  for(const k of new Set(ns.flatMap(n=>n.sup))){const x=Z[k],modif=ns.some(n=>n.sup.includes(k)&&/COORDON/.test(n.s)),z=x&&!modif?x.zones:[];
   h+=`<div><a target="_blank" rel="noopener" href="${esc(pdfUrl(k))}">SUP AIP ${k}</a> : ${modif?'<b>coordonnées modifiées par NOTAM, rien n’est tracé</b>':z.length?z.length+' zone(s) tracée(s) sur '+x.total+' rubrique(s)':'aucune zone tracée'}</div>`;
   z.forEach(o=>L.polygon(o.pts,{color:'#1d5fa8',weight:2,dashArray:'5 5',fill:false}).bindTooltip(esc(`${o.nom} (${k}) ${o.lim} · tracé automatique`),{sticky:true}).addTo(layer))}
- $('zinfo').innerHTML=h}
+ const open=$('zinfo').querySelector('details')?.open,ks=[...new Set(ns.flatMap(n=>n.sup))];
+ $('zinfo').innerHTML=`<details style="border-color:var(--line)"${open?' open':''}><summary style="touch-action:auto">SUP AIP (${ks.length})${age>3?' · <b>table à vérifier</b>':''}</summary>${h}</details>`}
 function render(){if(!D)return;
  const g={map:[],gen:[],out:[],hrs:[],obs:[],mask:[]};D.list.forEach(n=>g[bucket(n)].push(n));
  const v=$('view').value||'map';$('view').innerHTML=Object.keys(g).map(k=>`<option value="${k}">${names[k]} (${g[k].length})</option>`).join('');$('view').value=v;
