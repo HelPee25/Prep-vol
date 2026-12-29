@@ -7,7 +7,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
-.leaflet-tooltip{color:#123;white-space:normal;width:200px}
+.leaflet-tooltip{color:#123}.zt{white-space:normal;width:200px}
 :root{--bg:#eef2f4;--card:#fff;--ink:#14263a;--line:#c5d0d8;--act:#b0206b;--chk:#a85d00;--off:#677785;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:light}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1b27;--card:#172736;--ink:#e6eef4;--line:#34495c;--act:#ff6fb5;--chk:#ffb547;--off:#95a7b6;color-scheme:dark}}
 :root[data-theme=dark]{--bg:#0f1b27;--card:#172736;--ink:#e6eef4;--line:#34495c;--act:#ff6fb5;--chk:#ffb547;--off:#95a7b6;color-scheme:dark}
@@ -134,7 +134,7 @@ function drawZones(ns){const age=maj?(Date.now()-Date.parse(maj))/864e5:99;
  let h=`<p>${maj?'Table SUP AIP du '+maj:'Table SUP AIP automatique non chargée'}${age>3?' : <b>à vérifier sur le site du SIA</b>':''}</p>`;
  for(const k of new Set(ns.flatMap(n=>n.sup))){const x=Z[k],modif=ns.some(n=>n.sup.includes(k)&&/COORDON/.test(n.s)),z=x&&!modif?x.zones:[];
   h+=`<div><a target="_blank" rel="noopener" href="${esc(pdfUrl(k))}">SUP AIP ${k}</a> : ${modif?'<b>coordonnées modifiées par NOTAM, rien n’est tracé</b>':z.length?z.length+' zone(s) tracée(s) sur '+x.total+' rubrique(s)':'aucune zone tracée'}</div>`;
-  z.forEach(o=>L.polygon(o.pts,{color:'#1d5fa8',weight:2,dashArray:'5 5',fill:false}).bindTooltip(esc(`${o.nom} (${k}) ${o.lim} · tracé automatique`),{sticky:true}).addTo(layer))}
+  z.forEach(o=>L.polygon(o.pts,{color:'#1d5fa8',weight:2,dashArray:'5 5',fill:false}).bindTooltip(esc(`${o.nom} (${k}) ${o.lim} · tracé automatique`),{sticky:true,className:'zt'}).addTo(layer))}
  const open=$('zinfo').querySelector('details')?.open,ks=[...new Set(ns.flatMap(n=>n.sup))];
  $('zinfo').innerHTML=`<details style="border-color:var(--line)"${open?' open':''}><summary style="touch-action:auto">SUP AIP (${ks.length})${age>3?' · <b>table à vérifier</b>':''}</summary>${h}</details>`}
 function render(){if(!D)return;
