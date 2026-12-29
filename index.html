@@ -28,6 +28,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.row{display:fle
 <p>Aide à la lecture. SOFIA-Briefing reste la référence.</p>
 <label>Dossier SOFIA (PDF) <input type="file" id="file" accept="application/pdf"></label>
 <div class="row" id="manual" hidden><label>Départ (UTC) <input type="datetime-local" id="dep"></label><label>Durée (min) <input type="number" id="dur" min="0" style="width:6em"></label></div>
+<div class="row"><label>Espaces du SIA (fichier XML) <input type="file" id="sia" accept=".xml"></label><span id="siainfo"></span></div>
 <div id="ctl">Importez un dossier pour commencer.</div>
 <div id="mw"><div id="map"></div><div id="pop" hidden></div></div>
 <p>Cercles de la ligne Q : <b>positions approximatives</b>, pas les contours réels. Fond provisoire.</p>
@@ -56,6 +57,27 @@ function parse(txt){
   route:[(head.match(/^Départ\s+([A-Z]{4})/m)||[])[1],...((head.match(/Points tournants\s+((?:[A-Z]{4}\b[,\s]*)+)/)||[,''])[1].match(/LF[A-Z]{2}/g)||[]),(head.match(/^Destination\s+([A-Z]{4})/m)||[])[1]]}
 }
 //END
+//REF
+function lireSia(x){const z={},re=/<Partie pk="\d+" lk="\[LF\]\[((?:CTR|RMZ|TMZ|R|D|P) [^\]]*)\]\[([^\]]*)\]">([\s\S]*?)<\/Partie>/g,lim={};
+ for(const v of x.matchAll(/<Volume pk="\d+" lk="\[LF\]\[([^\]]*)\]\[([^\]]*)\]\[[^\]]*\]">([\s\S]*?)<\/Volume>/g)){const g=t=>(v[3].match(new RegExp(`<${t}>([^<]*)<`))||[,''])[1];
+  const k=v[1]+'|'+v[2];(lim[k]=lim[k]||[]).push(`${g('Plancher')} ${g('PlancherRefUnite')} / ${g('Plafond')} ${g('PlafondRefUnite')}`)}
+ for(const m of x.matchAll(re)){const g=(m[3].match(/<Geometrie>([\s\S]*?)<\/Geometrie>/)||[])[1];if(!g)continue;
+  const pts=g.trim().split(/\s*\n\s*/).map(l=>l.split(',').map(Number));if(pts.length>2)(z[m[1]]=z[m[1]]||[]).push({pts,lim:(lim[m[1]+'|'+m[2]]||[]).join(' ; ')})}
+ return{eff:(x.match(/effDate="([\d-]+)"/)||[])[1],z}}
+// zones citees dans un texte ; complet=false si une zone citee est introuvable
+function cite(t,Z){const u=t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/['’"]/g,' ').replace(/\b(CTR|RMZ|TMZ) (?:DE |D )?/g,'$1 ').replace(/\s+/g,' '),k=new Set();let complet=true;
+ const add=c=>{const l=Z[c]?[c]:Object.keys(Z).filter(x=>x.startsWith(c+' '));l.length?l.forEach(x=>k.add(x)):complet=false};
+ for(const m of u.matchAll(/LF-?([RPD]) ?(\d+) ?(\([A-Z0-9, ]+\)|[A-Z]\d?\b)?/g)){const b=m[1]+' '+m[2];
+  if(!m[3])add(b);else m[3].replace(/[()]/g,'').split(',').forEach(s=>add(b+' '+s.trim()))}
+ for(const m of u.matchAll(/\b(CTR|RMZ|TMZ) /g)){const reste=u.slice(m.index),c=Object.keys(Z).filter(x=>x.startsWith(m[1]+' ')&&reste.startsWith(x)&&!/[A-Z0-9]/.test(reste[x.length]||'')).sort((a,b)=>b.length-a.length)[0];c?k.add(c):complet=false}
+ return{k:[...k],complet:complet&&k.size>0}}
+function dedans(p,poly){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const[a,b]=poly[i],[d,e]=poly[j];if((a>p[0])!==(d>p[0])&&p[1]<(e-b)*(p[0]-a)/(d-a)+b)c=!c}return c}
+//ENDREF
+let SIA_Z=null;
+const db=f=>new Promise((ok,ko)=>{const o=indexedDB.open('sia',1);o.onupgradeneeded=()=>o.result.createObjectStore('k');o.onerror=ko;o.onsuccess=()=>{const r=f(o.result.transaction('k','readwrite').objectStore('k'));r.onsuccess=()=>ok(r.result);r.onerror=ko}});
+function siaEtat(){const e=SIA_Z&&SIA_Z.eff,vieux=e&&Date.now()-Date.parse(e)>=28*864e5;$('siainfo').innerHTML=e?`Espaces SIA du ${e}${vieux?' : <b>périmés, importez le cycle en cours</b>':''}`:'Espaces SIA non importés : cercles approximatifs.'}
+function contours(n){if(!SIA_Z||!/Q\)[^\n]*?\bQ[ARC]/.test(n.s))return null;const c=cite((n.s.split(/^E\)/m)[1]||'').split(/^F\)/m)[0],SIA_Z.z);
+ return c.k.length?{p:c.k.flatMap(k=>SIA_Z.z[k].map(x=>x.pts)),seul:c.complet}:null}
 const DAYS=['DIM','LUN','MAR','MER','JEU','VEN','SAM'],DN='(?:LUN|MAR|MER|JEU|VEN|SAM|DIM)',MOIS=['JAN','FEV','MAR','AVR','MAI','JUN','JUL','AOU','SEP','OCT','NOV','DEC'];
 const hm=m=>String(m/60|0).padStart(2,'0')+':'+String(Math.round(m%60)).padStart(2,'0'),min=t=>+t.slice(0,2)*60+ +t.slice(2);
 function sun(t,lat,lon,rise){const d=(t-Date.UTC(new Date(t).getUTCFullYear(),0,0))/864e5|0,g=2*Math.PI/365*(d-1),r=Math.PI/180,
@@ -117,7 +139,8 @@ function show(){near=near.filter(n=>!hidden[n.id]);$('pop').hidden=!near.length;
   const lim=n.s.match(/^F\)\s*(.+)$/m),top=n.s.match(/^G\)\s*(.+)$/m),fl=n.s.match(/Q\)[^\n]*?\/\s*(\d{3})\/(\d{3})/);
   return `<div><b>${esc(brief(n))}</b><br>Horaires : ${esc(sched(n,a,b))}${n.a>a||n.b<b?`<br><b>Valide ${fmt(n.a)} au ${fmt(n.b)}</b>`:''}<br>Plancher : ${esc(lim?lim[1]:fl?'FL'+fl[1]:'?')}<br>Plafond : ${esc(top?top[1]:fl?'FL'+fl[2]:'?')}<br><button data-more="${n.id}">Détail</button></div>`}).join('')}
 function tap(e){if(!D)return;const p=map.latLngToContainerPoint(e.latlng);
- const hit=D.list.filter(n=>bucket(n)==='map'&&p.distanceTo(map.latLngToContainerPoint([n.lat,n.lon]))<=map.latLngToContainerPoint([n.lat+Math.max(n.r,1)/60,n.lon]).distanceTo(map.latLngToContainerPoint([n.lat,n.lon]))+18);
+ const dans=n=>{const c=contours(n);return c&&c.p.some(q=>dedans([e.latlng.lat,e.latlng.lng],q))};
+ const hit=D.list.filter(n=>bucket(n)==='map'&&(dans(n)||!(contours(n)||{}).seul&&p.distanceTo(map.latLngToContainerPoint([n.lat,n.lon]))<=map.latLngToContainerPoint([n.lat+Math.max(n.r,1)/60,n.lon]).distanceTo(map.latLngToContainerPoint([n.lat,n.lon]))+18));
  $('sheet').hidden=true;if(!hit.length){$('pop').hidden=true;return}near=hit.sort((a,b)=>a.r-b.r);show()}
 function toggle(id){const was=!hidden[id];was?hidden[id]=1:delete hidden[id];save('masques',hidden);render();
  undoId=id;$('toast').innerHTML=`${id} ${was?'masqué':'réaffiché'} <button data-undo="1">Annuler</button>`;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,5000)}
@@ -132,7 +155,7 @@ let Z={},maj='';
 Promise.all(['supaip.json','zones.json'].map(u=>fetch(u,{cache:'no-store'}).then(r=>r.json()))).then(([a,z])=>{maj=a.maj;Z=z;for(const k in a.liens)SIA[k]=+a.liens[k].match(/(\d+)\/?$/)[1];render()}).catch(()=>{});
 function drawZones(ns){const age=maj?(Date.now()-Date.parse(maj))/864e5:99;
  let h=`<p>${maj?'Table SUP AIP du '+maj:'Table SUP AIP automatique non chargée'}${age>3?' : <b>à vérifier sur le site du SIA</b>':''}</p>`;
- for(const k of new Set(ns.flatMap(n=>n.sup))){const x=Z[k],modif=ns.some(n=>n.sup.includes(k)&&/COORDON/.test(n.s)),z=x&&!modif?x.zones:[];
+ for(const k of new Set(ns.flatMap(n=>n.sup))){const x=Z[k],modif=ns.some(n=>n.sup.includes(k)&&/COORDON/.test(n.s)),z=(x&&!modif?x.zones:[]).flatMap(o=>{if(o.pts)return[o];const c=SIA_Z&&cite(o.ref,SIA_Z.z);return c&&c.complet?c.k.flatMap(k=>SIA_Z.z[k].map(y=>({nom:o.nom,lim:o.lim,pts:y.pts}))):[]});
   h+=`<div><a target="_blank" rel="noopener" href="${esc(pdfUrl(k))}">SUP AIP ${k}</a> : ${modif?'<b>coordonnées modifiées par NOTAM, rien n’est tracé</b>':z.length?z.length+' zone(s) tracée(s) sur '+x.total+' rubrique(s)':'aucune zone tracée'}</div>`;
   z.forEach(o=>L.polygon(o.pts,{color:'#1d5fa8',weight:2,dashArray:'5 5',fill:false}).bindTooltip(esc(`${o.nom} (${k}) ${o.lim} · tracé automatique`),{sticky:true,className:'zt'}).addTo(layer))}
  const open=$('zinfo').querySelector('details')?.open,ks=[...new Set(ns.flatMap(n=>n.sup))];
@@ -148,7 +171,8 @@ function render(){if(!D)return;
  const pts=D.route.filter(c=>pos[c]);L.polyline(pts.map(c=>pos[c]),{color:'#14263a',dashArray:'8 6'}).addTo(layer);
  pts.forEach(c=>L.circleMarker(pos[c],{radius:3,color:'#14263a'}).bindTooltip(c,{permanent:true}).addTo(layer));
  [...g.map].sort((a,b)=>b.r-a.r).forEach(n=>{const col=n.chk?'#a85d00':'#b0206b';
-  L.circle([n.lat,n.lon],{radius:Math.max(n.r,1)*1852,color:col,weight:2,fillOpacity:.05,interactive:false}).addTo(layer)});
+  const c=contours(n);if(c)c.p.forEach(p=>L.polygon(p,{color:col,weight:2,fillOpacity:.05,interactive:false}).addTo(layer));
+  if(!c||!c.seul)L.circle([n.lat,n.lon],{radius:Math.max(n.r,1)*1852,color:col,weight:2,fillOpacity:.05,interactive:false}).addTo(layer)});
  if(!$('pop').hidden)show();if(hidden[moreId])$('sheet').hidden=true
 }
 document.addEventListener('click',e=>{const b=e.target.dataset;
@@ -161,6 +185,8 @@ document.addEventListener('click',e=>{const b=e.target.dataset;
 ['dep','dur','view'].forEach(i=>$(i).addEventListener('input',render));
 $('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({masques:hidden,supaip:links})],{type:'application/json'}));a.download='notam-masques.json';a.click()};
 $('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.masques)throw 0;Object.assign(hidden,d.masques);Object.assign(links,d.supaip);save('masques',hidden);save('supaip',links);render();alert('Sauvegarde restaurée.')}catch(x){alert('Fichier de sauvegarde illisible.')}};
+$('sia').onchange=async e=>{$('siainfo').textContent='Lecture…';try{const r=lireSia(new TextDecoder('iso-8859-1').decode(await e.target.files[0].arrayBuffer()));if(!r.eff||!Object.keys(r.z).length)throw 0;SIA_Z=r;try{await db(o=>o.put(r,'z'))}catch(x){}siaEtat();render()}catch(x){$('siainfo').textContent='Fichier XML SIA illisible.'}};
+db(o=>o.get('z')).then(r=>{SIA_Z=r||null;siaEtat();render()}).catch(siaEtat);
 $('file').onchange=async e=>{D=null;$('list').innerHTML='';$('sheet').hidden=true;$('pop').hidden=true;try{
  const pdf=await pdfjsLib.getDocument({data:await e.target.files[0].arrayBuffer()}).promise;let txt='';
  for(let p=1;p<=pdf.numPages;p++){const c=await(await pdf.getPage(p)).getTextContent();let y=null;
