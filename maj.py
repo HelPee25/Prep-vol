@@ -1,5 +1,5 @@
 import math,re,json,io,html,time,datetime,signal,subprocess,sys,urllib.request,pypdf
-V=8
+V=9
 LISTE='https://www.sia.aviation-civile.gouv.fr/documents/supaip/aip/id/6'
 def get(u): return urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=90).read()
 C=r"""(\d\d)\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([NS])\s*[,\-–]?\s*(\d{3})\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([EW])"""
@@ -41,7 +41,7 @@ def contour(bloc):
         p.append(q)
     if pos!=len(bloc) or arc or len(p)<4 or p[0]!=p[-1] or croise(p): return None
     return p
-def zones(t):
+def zones(t,rejets=None):
     t=re.sub(r'(?i)identiques?\s+aux\s+limites\s+lat[ée]rales\s+(?:de\s+)?','identiques à ',t)
     morceaux=re.split(r'(?i)limites\s+lat[ée]rales(?!\s+et\b)',t); n=len(morceaux)-1; out=[]
     if not n: return out,0
@@ -58,7 +58,9 @@ def zones(t):
         rappel=re.search(r'(?is)\bidentiques?\b.*$',bloc)
         if rappel and re.search(C,bloc[:rappel.start()]) and not re.search(C,rappel[0]): bloc=bloc[:rappel.start()].strip()
         p=contour(bloc)
-        if not p: continue
+        if not p:
+            if rejets is not None and bloc[:400] not in rejets: rejets.append(bloc[:400])
+            continue
         out.append({'nom':noms[i].strip() if len(noms)==n else 'Zone %d'%(i+1),'lim':(lims[i] if len(lims)==n else '')+(' · non dessiné, voir PDF : '+re.split(r'\.|\s*\b[Ii]den',' '.join(excl[0].split()))[0][:140] if excl else ''),'pts':p})
     return out,n
 def colonnes(data,pages):
@@ -79,12 +81,12 @@ def colonnes(data,pages):
                     for a,b in zip(x,x[1:]):
                         if b-a>40: yield p.crop((a,0,b,p.height)).extract_text() or ''
 def propre(t): return '\n'.join(l for l in t.split('\n') if not re.search(r'Date de publication|©|^\s*SUP AIP \d',l))
-def lire(data):
+def lire(data,rejets=None):
     pages=[p.extract_text() or '' for p in pypdf.PdfReader(io.BytesIO(data)).pages]
     z=[];total=0;vus=[]
     def ajoute(t):
         nonlocal total
-        trouve,n=zones(propre(t)); total=max(total,n)
+        trouve,n=zones(propre(t),rejets); total=max(total,n)
         for o in trouve:
             cle=str(o.get('pts') or o['ref'].upper())
             if cle not in vus: vus.append(cle); z.append(o)
@@ -92,6 +94,9 @@ def lire(data):
         for t in colonnes(data,[i for i,t in enumerate(pages) if re.search(r'(?i)lat[ée]rales',t)]): ajoute(t)
     except (Exception,TropLong) as e: print('colonnes non lues :',type(e).__name__,flush=True)
     ajoute('\n'.join(pages))
+    # aucune rubrique reconnue : on garde un extrait pour comprendre pourquoi
+    if rejets is not None and not total:
+        brut='\n'.join(pages); m=re.search(r'(?i)limites|coordonn',brut); rejets.append(brut[m.start() if m else 0:][:600])
     return z,max(total,len(z))
 class TropLong(BaseException): pass
 def stop(*a): raise TropLong()
@@ -114,8 +119,8 @@ def main():
         if time.time()-debut>900: continue   # au-dela de 15 min : la suite au prochain passage
         try:
             signal.alarm(60)                 # 60 s au plus par document
-            z,total=lire(get(u)); signal.alarm(0)
-            res[k]={'url':u,'zones':z,'total':total,'v':V}
+            rejets=[]; z,total=lire(get(u),rejets); signal.alarm(0)
+            res[k]={'url':u,'zones':z,'total':total,'v':V,'rejets':rejets[:12]}
             print(i,'/',len(liens),k,':',len(z),'zone(s) sur',total,flush=True)
         except (Exception,TropLong) as e:
             signal.alarm(0); print(k,'non lu :',type(e).__name__,e,flush=True)
