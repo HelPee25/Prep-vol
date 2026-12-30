@@ -1,8 +1,8 @@
 import math,re,json,io,html,time,datetime,signal,subprocess,sys,urllib.request,pypdf
-V=9
+V=11
 LISTE='https://www.sia.aviation-civile.gouv.fr/documents/supaip/aip/id/6'
 def get(u): return urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=90).read()
-C=r"""(\d\d)\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([NS])\s*[,\-–]?\s*(\d{3})\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([EW])"""
+C=r"""(\d\d)\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([NS])\s*[,\-–]?\s*(\d{2,3})\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([EW])"""
 def pt(g):
     v=lambda d,m,s,h:round((int(d)+int(m)/60+float(s.replace(',','.'))/3600)*(-1 if h in 'SW' else 1),6)
     return [v(*g[:4]),v(*g[4:])]
@@ -42,6 +42,10 @@ def contour(bloc):
     if pos!=len(bloc) or arc or len(p)<4 or p[0]!=p[-1] or croise(p): return None
     return p
 def zones(t,rejets=None):
+    t=t.replace('º','°')
+    t=re.sub(r'(?<=[EW])[ \t]+\d{1,2}(?:°\d?)?[ \t]*(?=\n|$)','',t)
+    t=re.sub(r'(?m)^[ \t]*(?:L|LI|Lim)[ \t]*$\n?','',t)
+    t=re.sub(r'(?m)^IMITES VERTICALES','LIMITES VERTICALES',t)
     t=re.sub(r'(?i)identiques?\s+aux\s+limites\s+lat[ée]rales\s+(?:de\s+)?','identiques à ',t)
     morceaux=re.split(r'(?i)limites\s+lat[ée]rales(?!\s+et\b)',t); n=len(morceaux)-1; out=[]
     if not n: return out,0
@@ -59,7 +63,7 @@ def zones(t,rejets=None):
         if rappel and re.search(C,bloc[:rappel.start()]) and not re.search(C,rappel[0]): bloc=bloc[:rappel.start()].strip()
         p=contour(bloc)
         if not p:
-            if rejets is not None and bloc[:400] not in rejets: rejets.append(bloc[:400])
+            if rejets is not None and bloc[:3000] not in rejets: rejets.append(bloc[:3000])
             continue
         out.append({'nom':noms[i].strip() if len(noms)==n else 'Zone %d'%(i+1),'lim':(lims[i] if len(lims)==n else '')+(' · non dessiné, voir PDF : '+re.split(r'\.|\s*\b[Ii]den',' '.join(excl[0].split()))[0][:140] if excl else ''),'pts':p})
     return out,n
@@ -69,8 +73,19 @@ def colonnes(data,pages):
         subprocess.check_call([sys.executable,'-m','pip','install','-q','pdfplumber']); import pdfplumber
     with pdfplumber.open(io.BytesIO(data)) as pdf:
         for i in pages:
-            p=pdf.pages[i]; lignes={}
-            for w in p.extract_words():
+            p=pdf.pages[i]; lignes={}; mots=p.extract_words()
+            # decoupage juste avant chaque colonne de latitudes (le plus sur)
+            groupes=[]
+            for x0 in sorted(w['x0'] for w in mots if re.match(r'\d\d[°º]',w['text'])):
+                if groupes and x0-groupes[-1][-1]<8: groupes[-1].append(x0)
+                else: groupes.append([x0])
+            departs=[]
+            for g in groupes:
+                if len(g)>=3 and (not departs or g[0]-departs[-1]>100): departs.append(g[0])
+            if len(departs)>1:
+                x=[0]+[d-4 for d in departs[1:]]+[p.width]
+                for a,b in zip(x,x[1:]): yield p.crop((a,0,b,p.height)).extract_text() or ''
+            for w in mots:
                 if re.fullmatch(r'(?i)lat[ée]rales:?',w['text']): lignes.setdefault(round(w['top']/4),[]).append(w)
             for l in lignes.values():
                 if len(l)<2: continue
@@ -120,7 +135,7 @@ def main():
         try:
             signal.alarm(60)                 # 60 s au plus par document
             rejets=[]; z,total=lire(get(u),rejets); signal.alarm(0)
-            res[k]={'url':u,'zones':z,'total':total,'v':V,'rejets':rejets[:12]}
+            res[k]={'url':u,'zones':z,'total':total,'v':V,'rejets':rejets[:20]}
             print(i,'/',len(liens),k,':',len(z),'zone(s) sur',total,flush=True)
         except (Exception,TropLong) as e:
             signal.alarm(0); print(k,'non lu :',type(e).__name__,e,flush=True)
