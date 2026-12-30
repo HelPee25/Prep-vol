@@ -1,5 +1,5 @@
 import math,re,json,io,html,time,datetime,signal,subprocess,sys,urllib.request,pypdf
-V=7
+V=8
 LISTE='https://www.sia.aviation-civile.gouv.fr/documents/supaip/aip/id/6'
 def get(u): return urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=90).read()
 C=r"""(\d\d)\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([NS])\s*[,\-–]?\s*(\d{3})\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([EW])"""
@@ -54,9 +54,12 @@ def zones(t):
         if excl: bloc=bloc[:excl.start()].strip()
         if len(bloc)<160 and re.match(r'(?i)\s*identi',bloc) and not re.search(C,bloc) and re.search(r'\b(CTR|RMZ|TMZ|LF-?[RPD])\b',bloc):
             out.append({'nom':noms[i].strip() if len(noms)==n else 'Zone %d'%(i+1),'lim':lims[i] if len(lims)==n else '','ref':' '.join(bloc.split())}); continue
+        # coordonnees explicites suivies d'un rappel "identiques a ..." : les coordonnees font foi
+        rappel=re.search(r'(?is)\bidentiques?\b.*$',bloc)
+        if rappel and re.search(C,bloc[:rappel.start()]) and not re.search(C,rappel[0]): bloc=bloc[:rappel.start()].strip()
         p=contour(bloc)
         if not p: continue
-        out.append({'nom':noms[i].strip() if len(noms)==n else 'Zone %d'%(i+1),'lim':(lims[i] if len(lims)==n else '')+(' · exclusion non dessinée, voir PDF' if excl else ''),'pts':p})
+        out.append({'nom':noms[i].strip() if len(noms)==n else 'Zone %d'%(i+1),'lim':(lims[i] if len(lims)==n else '')+(' · non dessiné, voir PDF : '+re.split(r'\.|\s*\b[Ii]den',' '.join(excl[0].split()))[0][:140] if excl else ''),'pts':p})
     return out,n
 def colonnes(data,pages):
     try: import pdfplumber
