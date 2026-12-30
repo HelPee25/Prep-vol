@@ -1,5 +1,5 @@
-import math,re,json,io,html,time,datetime,signal,urllib.request,pypdf
-V=6
+import math,re,json,io,html,time,datetime,signal,subprocess,sys,urllib.request,pypdf
+V=7
 LISTE='https://www.sia.aviation-civile.gouv.fr/documents/supaip/aip/id/6'
 def get(u): return urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=90).read()
 C=r"""(\d\d)\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([NS])\s*[,\-–]?\s*(\d{3})\s*°\s*(\d\d)\s*['’′]\s*(\d\d(?:[.,]\d+)?)\s*(?:''|’’|″|")\s*([EW])"""
@@ -42,6 +42,7 @@ def contour(bloc):
     if pos!=len(bloc) or arc or len(p)<4 or p[0]!=p[-1] or croise(p): return None
     return p
 def zones(t):
+    t=re.sub(r'(?i)identiques?\s+aux\s+limites\s+lat[ée]rales\s+(?:de\s+)?','identiques à ',t)
     morceaux=re.split(r'(?i)limites\s+lat[ée]rales(?!\s+et\b)',t); n=len(morceaux)-1; out=[]
     if not n: return out,0
     avant=(morceaux[0].strip().split('\n') or [''])[-1]
@@ -51,15 +52,44 @@ def zones(t):
         bloc=re.split(r'(?i)limites\s+verticales',apres)[0].strip(' :\n')
         excl=re.search(r'(?is)\b[àa]\s+l[’\']exclusion\b.*$',bloc)
         if excl: bloc=bloc[:excl.start()].strip()
-        if len(bloc)<90 and re.search(r'(?i)identi',bloc) and re.search(r'\b(CTR|RMZ|TMZ|LF-?[RPD])\b',bloc):
+        if len(bloc)<160 and re.match(r'(?i)\s*identi',bloc) and not re.search(C,bloc) and re.search(r'\b(CTR|RMZ|TMZ|LF-?[RPD])\b',bloc):
             out.append({'nom':noms[i].strip() if len(noms)==n else 'Zone %d'%(i+1),'lim':lims[i] if len(lims)==n else '','ref':' '.join(bloc.split())}); continue
         p=contour(bloc)
         if not p: continue
         out.append({'nom':noms[i].strip() if len(noms)==n else 'Zone %d'%(i+1),'lim':(lims[i] if len(lims)==n else '')+(' · exclusion non dessinée, voir PDF' if excl else ''),'pts':p})
     return out,n
+def colonnes(data,pages):
+    try: import pdfplumber
+    except ImportError:
+        subprocess.check_call([sys.executable,'-m','pip','install','-q','pdfplumber']); import pdfplumber
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        for i in pages:
+            p=pdf.pages[i]; lignes={}
+            for w in p.extract_words():
+                if re.fullmatch(r'(?i)lat[ée]rales:?',w['text']): lignes.setdefault(round(w['top']/4),[]).append(w)
+            for l in lignes.values():
+                if len(l)<2: continue
+                l.sort(key=lambda w:w['x0'])
+                # deux decoupages : au milieu des titres, puis a leur bord gauche
+                for bords in ([(a['x0']+b['x1'])/2 for a,b in zip(l,l[1:])],[w['x0']-60 for w in l[1:]]):
+                    x=[0]+bords+[p.width]
+                    for a,b in zip(x,x[1:]):
+                        if b-a>40: yield p.crop((a,0,b,p.height)).extract_text() or ''
+def propre(t): return '\n'.join(l for l in t.split('\n') if not re.search(r'Date de publication|©|^\s*SUP AIP \d',l))
 def lire(data):
-    t='\n'.join(p.extract_text() or '' for p in pypdf.PdfReader(io.BytesIO(data)).pages)
-    return zones('\n'.join(l for l in t.split('\n') if not re.search(r'Date de publication|©|^\s*SUP AIP \d',l)))
+    pages=[p.extract_text() or '' for p in pypdf.PdfReader(io.BytesIO(data)).pages]
+    z=[];total=0;vus=[]
+    def ajoute(t):
+        nonlocal total
+        trouve,n=zones(propre(t)); total=max(total,n)
+        for o in trouve:
+            cle=str(o.get('pts') or o['ref'].upper())
+            if cle not in vus: vus.append(cle); z.append(o)
+    try:
+        for t in colonnes(data,[i for i,t in enumerate(pages) if re.search(r'(?i)lat[ée]rales',t)]): ajoute(t)
+    except (Exception,TropLong) as e: print('colonnes non lues :',type(e).__name__,flush=True)
+    ajoute('\n'.join(pages))
+    return z,max(total,len(z))
 class TropLong(BaseException): pass
 def stop(*a): raise TropLong()
 def main():
