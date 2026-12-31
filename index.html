@@ -33,7 +33,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.row{display:fle
 <p><a target="_blank" rel="noopener" href="https://www.sia.aviation-civile.gouv.fr/produits-numeriques-en-libre-disposition/les-bases-de-donnees-sia.html">Obtenir le fichier XML sur le site du SIA</a> (« Données aéronautiques XML AIRAC » du cycle en cours)</p><h3>NOTAM masqués</h3><div class="row"><button id="exp">Sauvegarder mes NOTAM masqués</button><label>Restaurer une sauvegarde <input type="file" id="imp" accept=".json"></label></div></div>
 <p>Aide à la lecture. SOFIA-Briefing reste la référence.</p>
 <label>Dossier SOFIA (PDF) <input type="file" id="file" accept="application/pdf"></label>
-<div class="row" id="manual" hidden><label>Départ (UTC) <input type="datetime-local" id="dep"></label><label>Durée (min) <input type="number" id="dur" min="0" style="width:6em"></label></div>
+<div class="row" id="manual"><label>Départ (UTC) <input type="datetime-local" id="dep"></label><label>Durée (min) <input type="number" id="dur" min="0" style="width:6em"></label><button id="reprendre" hidden>Reprendre le dossier</button></div>
 
 <div id="ctl">Importez un dossier pour commencer.</div>
 <details id="meteo" style="border-color:#1976d2"><summary style="font-size:1.1rem;font-weight:700">Météo terrains</summary><button id="maj">Actualiser</button> <span id="minfo"></span><div id="mliste"></div><div class="row"><input type="search" id="cherche" maxlength="4" placeholder="Code OACI (ex. LFBO)" autocapitalize="characters" aria-label="Code OACI du terrain"> <button id="go">Rechercher</button></div><div id="res"></div></details><div id="terr"></div><div id="mw"><div id="map"></div><div id="pop" hidden></div></div>
@@ -201,7 +201,12 @@ document.addEventListener('click',e=>{const b=e.target.dataset;
  if(b.undo){toggle(undoId);$('toast').hidden=true}
  if(b.sup){const box=e.target.parentElement.nextElementSibling;box.innerHTML=`<input placeholder="https://…" aria-label="Adresse du PDF"> <button data-ok="${b.sup}">Enregistrer</button>`}
  if(b.ok){const u=e.target.previousElementSibling.value.trim();if(u.startsWith('https://')){links[b.ok]=u;save('supaip',links);render()}}});
-['dep','dur','view'].forEach(i=>$(i).addEventListener('input',render));
+const man={};
+function remplir(){if(!D)return;const d=D.dur.match(/^(\d\d)(\d\d)$/);if(!man.dep)$('dep').value=D.dep?new Date(D.dep).toISOString().slice(0,16):'';if(!man.dur)$('dur').value=d?+d[1]*60+ +d[2]:'';$('reprendre').hidden=!(man.dep||man.dur)}
+// la saisie manuelle prime sur le dossier ; un champ vide revient au dossier
+['dep','dur'].forEach(i=>$(i).addEventListener('input',()=>{man[i]=$(i).value!=='';$('reprendre').hidden=!(man.dep||man.dur);render();voirMeteo()}));
+$('reprendre').onclick=()=>{man.dep=man.dur=false;remplir();render();voirMeteo()};
+$('view').addEventListener('input',render);
 $('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({masques:hidden,supaip:links})],{type:'application/json'}));a.download='notam-masques.json';a.click()};
 $('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!d.masques)throw 0;Object.assign(hidden,d.masques);Object.assign(links,d.supaip);save('masques',hidden);save('supaip',links);render();alert('Sauvegarde restaurée.')}catch(x){alert('Fichier de sauvegarde illisible.')}};
 $('sia').onchange=async e=>{$('siainfo').textContent='Lecture…';try{const r=lireSia(new TextDecoder('iso-8859-1').decode(await e.target.files[0].arrayBuffer()));if(!r.eff||!Object.keys(r.z).length)throw 0;SIA_Z=r;try{await db(o=>o.put(r,'z'))}catch(x){}siaEtat();render()}catch(x){$('siainfo').textContent='Fichier XML SIA illisible.'}};
@@ -219,27 +224,29 @@ function couleur({v,c}){let i=0;while(i<5&&!((c!=null&&c<COUL[i][2])||(v!=null&&
 const quand=(j,h,m,ref)=>{const d=new Date(ref);let t=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),j,h,m);if(t-ref>15*864e5)t=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-1,j,h,m);if(ref-t>15*864e5)t=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,j,h,m);return t};
 function metar(l,now){const m=l.match(/\b(\d\d)(\d\d)(\d\d)Z\b/);if(!m)return null;const corps=l.slice(m.index+7).split(/\s(?:TEMPO|BECMG|NOSIG|RMK)\b/)[0],t=quand(+m[1],+m[2],+m[3],now),o=cond(corps);return{l,t,age:(now-t)/6e4,i:/\bNIL\b/.test(corps)?null:couleur(o)}}
 // pire couleur prevue entre a et b ; null si le TAF ne couvre pas tout le vol
-function taf(txt,a,b){const p=txt.match(/\s(\d\d)(\d\d)\/(\d\d)(\d\d)\s/);if(!p)return null;const deb=quand(+p[1],+p[2],0,a),fin=quand(+p[3],+p[4],0,a);if(a<deb||b>fin)return null;
- const parts=txt.slice(p.index+p[0].length).split(/\s(?=(?:BECMG|TEMPO|PROB\d\d(?: TEMPO)?|FM\d{6})\s)/);
- const vus=[],prendre=(o,d,f,tag)=>{if(d<=b&&f>=a){const i=couleur({v:o.v??9999,c:o.c??99999});vus.push({i,tag})}};
- let cur=cond(parts[0]),depuis=deb;
- for(const s of parts.slice(1)){const fm=s.match(/^FM(\d\d)(\d\d)(\d\d)/),g=s.match(/(\d\d)(\d\d)\/(\d\d)(\d\d)/);
-  if(fm){const t=quand(+fm[1],+fm[2],+fm[3],a);prendre(cur,depuis,t,'');cur=cond(s);depuis=t;continue}
-  if(!g)return null;const d=quand(+g[1],+g[2],0,a),f=quand(+g[3],+g[4],0,a),o=cond(s),mix={v:o.v??cur.v,c:o.c??cur.c};
-  if(s.startsWith('BECMG')){prendre(cur,depuis,f,'');cur=mix;depuis=d}else prendre(mix,d,f,s.split(' ')[0])}
- prendre(cur,depuis,fin,'');if(!vus.length)return null;const pire=vus.reduce((x,y)=>y.i<x.i?y:x);return pire}
+// decoupe le TAF et marque les parties qui concernent le creneau [a,b]
+function taf(txt,a,b){const p=txt.match(/\s(\d\d)(\d\d)\/(\d\d)(\d\d)\s/);if(!p)return null;const deb=quand(+p[1],+p[2],0,a),fin=quand(+p[3],+p[4],0,a);
+ const parts=txt.slice(p.index+p[0].length).trim().split(/(?<!PROB\d\d)\s(?=(?:BECMG|TEMPO|PROB\d\d|FM\d{6})\s)/);
+ let cur=cond(parts[0]);const seg=[{t:txt.slice(0,p.index+p[0].length)+parts[0],s:deb,e:fin,o:cur}];let principaux=[seg[0]];
+ for(const x of parts.slice(1)){const fm=x.match(/^FM(\d\d)(\d\d)(\d\d)/),g=x.match(/(\d\d)(\d\d)\/(\d\d)(\d\d)/);
+  if(fm){const t=quand(+fm[1],+fm[2],+fm[3],a);principaux.forEach(q=>q.e=Math.min(q.e,t));cur=cond(x);const n={t:x,s:t,e:fin,o:cur};principaux=[n];seg.push(n);continue}
+  if(!g)return null;const d=quand(+g[1],+g[2],0,a),f=quand(+g[3],+g[4],0,a),o=cond(x),mix={v:o.v??cur.v,c:o.c??cur.c},n={t:x,s:d,e:f,o:mix};
+  if(x.startsWith('BECMG')){principaux.forEach(q=>q.e=Math.min(q.e,f));n.e=fin;cur=mix;principaux=[n]}seg.push(n)}
+ seg.forEach(q=>{q.on=q.s<b&&q.e>a;q.i=couleur({v:q.o.v??9999,c:q.o.c??99999})});
+ return{seg,partiel:a<deb||b>fin,hors:b<=deb||a>=fin}}
+const surligne=p=>p.seg.map(q=>q.on&&!p.hors?`<mark style="background:${q.i==null?'#888':COUL[q.i][1]};color:${[1,2,4].includes(q.i)?'#000':'#fff'};border:1px solid var(--ink)" title="${q.i==null?'Inconnu':COUL[q.i][0]}">${esc(q.t.trim())}</mark>`:esc(q.t.trim())).join('<br>');
 //FINMETEO
 let MET=null;
 const puce=i=>`<span style="display:inline-block;width:.9em;height:.9em;border-radius:50%;border:1px solid var(--ink);background:${i==null?'#888':COUL[i][1]}"></span> ${i==null?'Inconnu':COUL[i][0]}`;
 const listeDeg=()=>(R.degs||(R.fixes||[]).join(' ')||FIXES.join(' ')).match(/\b[A-Z]{4}\b/g)||[];
 let X='';const degs=()=>[...new Set(listeDeg())],nav=()=>[...new Set((D?D.route:[]).filter(Boolean))],terrains=()=>[...new Set([...degs(),...nav(),...(X?[X]:[])])];
 const role=c=>[D&&D.route.includes(c)?'route':'',D&&(D.deg||[]).includes(c)?'dégagement SOFIA':'',listeDeg().includes(c)?'dégagement habituel':''].filter(Boolean).join(', ');
-function voirMeteo(){if(!MET)return;if(terrains().some(c=>!MET.ids.includes(c))){chargerMeteo();return}const now=Date.now();let[a,b]=times();if(!a){a=now;b=now+72e5}
+function voirMeteo(){if(!MET)return;if(terrains().some(c=>!MET.ids.includes(c))){chargerMeteo();return}const now=Date.now();let[a,b]=times();
  const ml=MET.metar.split('\n').map(x=>x.trim()).filter(Boolean),tl=MET.taf.split(/\n(?=\S)/);
  $('minfo').textContent=`Reçu à ${new Date(MET.t).toISOString().slice(11,16)} UTC`;
  const fiche=c=>{const m=ml.filter(l=>new RegExp(`^(?:METAR |SPECI )?(?:COR )?${c} `).test(l)).map(l=>metar(l,now)).filter(Boolean).sort((x,y)=>y.t-x.t)[0],
-  tf=tl.find(x=>new RegExp(`^(?:TAF )?(?:AMD |COR )?${c} `).test(x.trim())),p=tf?taf(tf.replace(/\s+/g,' ')+' ',a,b):null,vieux=m&&m.age>90;
-  return `<p><b>${c}</b> <small>${role(c)?'('+role(c)+')':''}</small> · ${puce(m&&!vieux?m.i:null)}${vieux?' (METAR périmé)':''}<br><small>${m?esc(m.l):'Pas de METAR reçu'}</small><br>Pendant le vol : ${p?puce(p.i)+(p.tag?' ('+p.tag+')':''):tf?'TAF hors période ou non lu':'pas de TAF reçu'}${tf?`<br><small>${esc(tf.trim())}</small>`:''}</p>`};
+  tf=tl.find(x=>new RegExp(`^(?:TAF )?(?:AMD |COR )?${c} `).test(x.trim())),p=tf&&a&&b>a?taf(tf.replace(/\s+/g,' ').trim()+' ',a,b):null,vieux=m&&m.age>90;
+  return `<p><b>${c}</b> <small>${role(c)?'('+role(c)+')':''}</small> · ${puce(m&&!vieux?m.i:null)}${vieux?' (METAR périmé)':''}<br><small>${m?esc(m.l):'Pas de METAR reçu'}</small><br><small>${!tf?'pas de TAF reçu':p?surligne(p)+(p.hors?'<br><b>TAF hors de votre créneau</b>':p.partiel?'<br><b>Le TAF ne couvre pas tout le vol</b>':''):esc(tf.trim())+'<br><b>Non surligné : '+(a&&b>a?'TAF non lu':'créneau non renseigné')+'</b>'}</small></p>`};
  const ouv=new Set([...$('mliste').querySelectorAll('details[open]')].map(x=>x.dataset.s));
  const volet=(k,titre,l)=>`<details class="ad" data-s="${k}"${ouv.has(k)?' open':''}><summary>${titre} (${l.length})</summary>${l.map(fiche).join('')}</details>`;
  $('mliste').innerHTML=volet('deg','Terrains de dégagement',degs())+(D?volet('nav','Navigation : départ, points tournants, destination',nav()):'<p>Importez un dossier SOFIA pour les terrains de la navigation.</p>');
@@ -259,7 +266,7 @@ $('file').onchange=async e=>{D=null;$('list').innerHTML='';$('sheet').hidden=tru
  for(let p=1;p<=pdf.numPages;p++){const c=await(await pdf.getPage(p)).getTextContent();let y=null;
   for(const i of c.items){if(y!==null&&Math.abs(i.transform[5]-y)>2&&!txt.endsWith('\n'))txt+='\n';txt+=i.str;if(i.str)y=i.transform[5];if(i.hasEOL){txt+='\n';y=null}}txt+='\n'}
  D=parse(txt);if(!D.list.length)throw 0;
- const d=D.dur.match(/^(\d\d)(\d\d)$/),okh=D.dep&&d;$('dep').value=D.dep?new Date(D.dep).toISOString().slice(0,16):'';$('dur').value=d?+d[1]*60+ +d[2]:'';$('manual').hidden=!!okh;render();
+ const d=D.dur.match(/^(\d\d)(\d\d)$/),okh=D.dep&&d;remplir();render();
  if(!okh){$('ctl').className='bad';$('ctl').textContent='Heure ou durée non lue dans le dossier : saisissez-la ci-dessus. '+$('ctl').textContent}
  const p=D.list.filter(n=>n.lat!=null&&n.r<100).map(n=>[n.lat,n.lon]);if(map&&p.length)map.fitBounds(p)
 }catch(x){D=null;alertBox('Aucun NOTAM lu dans ce fichier. Vérifiez qu’il s’agit du PDF SOFIA.')}};
