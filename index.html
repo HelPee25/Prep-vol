@@ -29,14 +29,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.row{display:fle
 <div id="prm" hidden><div class="row" style="justify-content:space-between"><h2>Paramètres</h2><button id="fermer">Fermer</button></div>
 <h3>Carte</h3><div class="row"><label>Fond <select id="fond"><option value="osm">Plan</option><option value="topo">Relief</option><option value="none">Aucun</option></select></label></div>
 <label>Opacité du fond <input type="range" id="opf" min="0" max="100" value="100"></label><br><label>Remplissage des zones <input type="range" id="opz" min="0" max="50" value="5"></label>
-<h3>Météo</h3><label>Adresse du relais météo <input type="url" id="relais" placeholder="https://….workers.dev"></label><h3>Espaces aériens</h3><div class="row"><label>Espaces du SIA (fichier XML) <input type="file" id="sia" accept=".xml"></label><span id="siainfo"></span></div>
+<h3>Météo</h3><label>Adresse du relais météo <input type="url" id="relais" placeholder="https://….workers.dev"></label><br><label>Terrains de dégagement (codes OACI)<br><textarea id="degs" rows="3" style="width:100%;font:inherit;color:inherit;background:var(--card)"></textarea></label><br><button id="degsdef">Rétablir la liste d’origine</button><h3>Espaces aériens</h3><div class="row"><label>Espaces du SIA (fichier XML) <input type="file" id="sia" accept=".xml"></label><span id="siainfo"></span></div>
 <p><a target="_blank" rel="noopener" href="https://www.sia.aviation-civile.gouv.fr/produits-numeriques-en-libre-disposition/les-bases-de-donnees-sia.html">Obtenir le fichier XML sur le site du SIA</a> (« Données aéronautiques XML AIRAC » du cycle en cours)</p><h3>NOTAM masqués</h3><div class="row"><button id="exp">Sauvegarder mes NOTAM masqués</button><label>Restaurer une sauvegarde <input type="file" id="imp" accept=".json"></label></div></div>
 <p>Aide à la lecture. SOFIA-Briefing reste la référence.</p>
 <label>Dossier SOFIA (PDF) <input type="file" id="file" accept="application/pdf"></label>
 <div class="row" id="manual" hidden><label>Départ (UTC) <input type="datetime-local" id="dep"></label><label>Durée (min) <input type="number" id="dur" min="0" style="width:6em"></label></div>
 
 <div id="ctl">Importez un dossier pour commencer.</div>
-<details id="meteo" style="border-color:#1976d2"><summary style="font-size:1.1rem;font-weight:700">Météo terrains</summary><button id="maj">Actualiser</button> <span id="minfo"></span><div id="mliste"></div></details><div id="terr"></div><div id="mw"><div id="map"></div><div id="pop" hidden></div></div>
+<details id="meteo" style="border-color:#1976d2"><summary style="font-size:1.1rem;font-weight:700">Météo terrains</summary><button id="maj">Actualiser</button> <span id="minfo"></span><div id="mliste"></div><div class="row"><input type="search" id="cherche" maxlength="4" placeholder="Code OACI (ex. LFBO)" autocapitalize="characters" aria-label="Code OACI du terrain"> <button id="go">Rechercher</button></div><div id="res"></div></details><div id="terr"></div><div id="mw"><div id="map"></div><div id="pop" hidden></div></div>
 <p>Cercles de la ligne Q : <b>positions approximatives</b>, pas les contours réels. Fond provisoire.</p>
 <div id="zinfo"></div><div class="row"><select id="view"></select></div><div id="list"></div>
 </main><div id="sheet" hidden></div><div id="toast" hidden></div><script>
@@ -231,16 +231,28 @@ function taf(txt,a,b){const p=txt.match(/\s(\d\d)(\d\d)\/(\d\d)(\d\d)\s/);if(!p)
 //FINMETEO
 let MET=null;
 const puce=i=>`<span style="display:inline-block;width:.9em;height:.9em;border-radius:50%;border:1px solid var(--ink);background:${i==null?'#888':COUL[i][1]}"></span> ${i==null?'Inconnu':COUL[i][0]}`;
-const terrains=()=>[...new Set([...FIXES,...(D?[...D.route,...(D.deg||[])]:[])].filter(Boolean))];
-function voirMeteo(){if(!MET)return;const now=Date.now();let[a,b]=times();if(!a){a=now;b=now+72e5}
+const listeDeg=()=>(R.degs||(R.fixes||[]).join(' ')||FIXES.join(' ')).match(/\b[A-Z]{4}\b/g)||[];
+let X='';const degs=()=>[...new Set(listeDeg())],nav=()=>[...new Set((D?D.route:[]).filter(Boolean))],terrains=()=>[...new Set([...degs(),...nav(),...(X?[X]:[])])];
+const role=c=>[D&&D.route.includes(c)?'route':'',D&&(D.deg||[]).includes(c)?'dégagement SOFIA':'',listeDeg().includes(c)?'dégagement habituel':''].filter(Boolean).join(', ');
+function voirMeteo(){if(!MET)return;if(terrains().some(c=>!MET.ids.includes(c))){chargerMeteo();return}const now=Date.now();let[a,b]=times();if(!a){a=now;b=now+72e5}
  const ml=MET.metar.split('\n').map(x=>x.trim()).filter(Boolean),tl=MET.taf.split(/\n(?=\S)/);
  $('minfo').textContent=`Reçu à ${new Date(MET.t).toISOString().slice(11,16)} UTC`;
- $('mliste').innerHTML=terrains().map(c=>{const m=ml.filter(l=>new RegExp(`^(?:METAR |SPECI )?(?:COR )?${c} `).test(l)).map(l=>metar(l,now)).filter(Boolean).sort((x,y)=>y.t-x.t)[0],
+ const fiche=c=>{const m=ml.filter(l=>new RegExp(`^(?:METAR |SPECI )?(?:COR )?${c} `).test(l)).map(l=>metar(l,now)).filter(Boolean).sort((x,y)=>y.t-x.t)[0],
   tf=tl.find(x=>new RegExp(`^(?:TAF )?(?:AMD |COR )?${c} `).test(x.trim())),p=tf?taf(tf.replace(/\s+/g,' ')+' ',a,b):null,vieux=m&&m.age>90;
-  return `<p><b>${c}</b> · ${puce(m&&!vieux?m.i:null)}${vieux?' (METAR périmé)':''}<br><small>${m?esc(m.l):'Pas de METAR reçu'}</small><br>Pendant le vol : ${p?puce(p.i)+(p.tag?' ('+p.tag+')':''):tf?'TAF hors période ou non lu':'pas de TAF reçu'}${tf?`<br><small>${esc(tf.trim())}</small>`:''}</p>`}).join('')}
+  return `<p><b>${c}</b> <small>${role(c)?'('+role(c)+')':''}</small> · ${puce(m&&!vieux?m.i:null)}${vieux?' (METAR périmé)':''}<br><small>${m?esc(m.l):'Pas de METAR reçu'}</small><br>Pendant le vol : ${p?puce(p.i)+(p.tag?' ('+p.tag+')':''):tf?'TAF hors période ou non lu':'pas de TAF reçu'}${tf?`<br><small>${esc(tf.trim())}</small>`:''}</p>`};
+ const ouv=new Set([...$('mliste').querySelectorAll('details[open]')].map(x=>x.dataset.s));
+ const volet=(k,titre,l)=>`<details class="ad" data-s="${k}"${ouv.has(k)?' open':''}><summary>${titre} (${l.length})</summary>${l.map(fiche).join('')}</details>`;
+ $('mliste').innerHTML=volet('deg','Terrains de dégagement',degs())+(D?volet('nav','Navigation : départ, points tournants, destination',nav()):'<p>Importez un dossier SOFIA pour les terrains de la navigation.</p>');
+ $('res').innerHTML=X?fiche(X):''}
 async function chargerMeteo(){if(!R.relais){$('minfo').textContent='Indiquez l’adresse du relais dans les paramètres (⚙️).';return}$('minfo').textContent='Chargement…';
- try{const r=await fetch(R.relais.replace(/\/$/,'')+'/?ids='+terrains().join(','),{cache:'no-store'});if(!r.ok)throw 0;MET={...await r.json(),t:Date.now()};voirMeteo()}catch(e){MET=null;$('mliste').innerHTML='';$('minfo').textContent='Météo indisponible : consultez la source officielle.'}}
+ const ids=terrains();MET=null;
+ try{const r=await fetch(R.relais.replace(/\/$/,'')+'/?ids='+ids.join(','),{cache:'no-store'});if(!r.ok)throw 0;MET={...await r.json(),t:Date.now(),ids};voirMeteo()}catch(e){MET=null;$('mliste').innerHTML='';$('minfo').textContent='Météo indisponible : consultez la source officielle.'}}
 $('maj').onclick=chargerMeteo;$('relais').value=R.relais||'';$('relais').onchange=()=>{R.relais=$('relais').value.trim();save('reglages',R);chargerMeteo()};
+$('degs').value=listeDeg().join(' ');
+const majDegs=v=>{const l=[...new Set(v.toUpperCase().match(/\b[A-Z]{4}\b/g)||[])];R.degs=l.join(' ');delete R.fixes;$('degs').value=listeDeg().join(' ');save('reglages',R);chargerMeteo()};
+$('degs').onchange=()=>majDegs($('degs').value);$('degsdef').onclick=()=>majDegs(FIXES.join(' '));
+const chercher=()=>{const c=$('cherche').value.trim().toUpperCase();if(!/^[A-Z]{4}$/.test(c)){$('res').textContent='Saisissez un code OACI de 4 lettres.';return}X=c;MET?voirMeteo():chargerMeteo()};
+$('go').onclick=chercher;$('cherche').onkeydown=e=>{if(e.key==='Enter')chercher()};
 $('meteo').addEventListener('toggle',()=>{if($('meteo').open&&(!MET||Date.now()-MET.t>3e5))chargerMeteo()});
 $('file').onchange=async e=>{D=null;$('list').innerHTML='';$('sheet').hidden=true;$('pop').hidden=true;try{
  const pdf=await pdfjsLib.getDocument({data:await e.target.files[0].arrayBuffer()}).promise;let txt='';
