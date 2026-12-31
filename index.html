@@ -29,14 +29,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.row{display:fle
 <div id="prm" hidden><div class="row" style="justify-content:space-between"><h2>Paramètres</h2><button id="fermer">Fermer</button></div>
 <h3>Carte</h3><div class="row"><label>Fond <select id="fond"><option value="osm">Plan</option><option value="topo">Relief</option><option value="none">Aucun</option></select></label></div>
 <label>Opacité du fond <input type="range" id="opf" min="0" max="100" value="100"></label><br><label>Remplissage des zones <input type="range" id="opz" min="0" max="50" value="5"></label>
-<h3>Espaces aériens</h3><div class="row"><label>Espaces du SIA (fichier XML) <input type="file" id="sia" accept=".xml"></label><span id="siainfo"></span></div>
+<h3>Météo</h3><label>Adresse du relais météo <input type="url" id="relais" placeholder="https://….workers.dev"></label><h3>Espaces aériens</h3><div class="row"><label>Espaces du SIA (fichier XML) <input type="file" id="sia" accept=".xml"></label><span id="siainfo"></span></div>
 <p><a target="_blank" rel="noopener" href="https://www.sia.aviation-civile.gouv.fr/produits-numeriques-en-libre-disposition/les-bases-de-donnees-sia.html">Obtenir le fichier XML sur le site du SIA</a> (« Données aéronautiques XML AIRAC » du cycle en cours)</p><h3>NOTAM masqués</h3><div class="row"><button id="exp">Sauvegarder mes NOTAM masqués</button><label>Restaurer une sauvegarde <input type="file" id="imp" accept=".json"></label></div></div>
 <p>Aide à la lecture. SOFIA-Briefing reste la référence.</p>
 <label>Dossier SOFIA (PDF) <input type="file" id="file" accept="application/pdf"></label>
 <div class="row" id="manual" hidden><label>Départ (UTC) <input type="datetime-local" id="dep"></label><label>Durée (min) <input type="number" id="dur" min="0" style="width:6em"></label></div>
 
 <div id="ctl">Importez un dossier pour commencer.</div>
-<div id="terr"></div><div id="mw"><div id="map"></div><div id="pop" hidden></div></div>
+<details id="meteo" style="border-color:#1976d2"><summary style="font-size:1.1rem;font-weight:700">Météo terrains</summary><button id="maj">Actualiser</button> <span id="minfo"></span><div id="mliste"></div></details><div id="terr"></div><div id="mw"><div id="map"></div><div id="pop" hidden></div></div>
 <p>Cercles de la ligne Q : <b>positions approximatives</b>, pas les contours réels. Fond provisoire.</p>
 <div id="zinfo"></div><div class="row"><select id="view"></select></div><div id="list"></div>
 </main><div id="sheet" hidden></div><div id="toast" hidden></div><script>
@@ -60,6 +60,7 @@ function parse(txt){
  const h=k=>(head.match(new RegExp(k+'[^\\n]*\\n\\s*([^\\n]+)'))||[,''])[1].trim();
  return {list,q:count(/^\s*Q\)/gm),du:count(/^\s*DU:/gm),uniq:new Set(list.map(n=>n.id)).size,
   prod:h('production'),dep:date((h('de départ').match(/[\d-]+ [\d:]+/)||[''])[0].replace(/-/g,' ')),dur:h('Durée'),
+  deg:((head.match(/Dégagements\s+((?:LF[A-Z]{2}\b[,\s]*)+)/)||[,''])[1].match(/LF[A-Z]{2}/g)||[]),
   route:[(head.match(/^Départ\s+([A-Z]{4})/m)||[])[1],...((head.match(/Points tournants\s+((?:[A-Z]{4}\b[,\s]*)+)/)||[,''])[1].match(/LF[A-Z]{2}/g)||[]),(head.match(/^Destination\s+([A-Z]{4})/m)||[])[1]]}
 }
 //END
@@ -183,7 +184,7 @@ function render(){if(!D)return;
  const N=D.list.length,ok=N&&N===D.q&&N===D.du&&N===D.uniq&&!D.list.some(n=>n.a==null||n.b==null||n.lat==null);
  $('ctl').className=ok?'':'bad';$('ctl').textContent=(ok?'Contrôle cohérent : ':'ALERTE, vérifiez avec SOFIA : ')+`${N} NOTAM lus (${D.q} lignes Q, ${D.du} lignes DU) = ${g.map.length} carte + ${g.gen.length} généraux + ${g.out.length} hors créneau + ${g.hrs.length} hors horaires + ${g.obs.length} obstacles + ${g.terr.length} terrains + ${g.mask.length} masqués. Vol : ${fmt(times()[0])} UTC, ${$('dur').value||'?'} min. Dossier produit le ${D.prod||'date non lue'}.`;
  $('list').innerHTML=g[v].map(card).join('')||'<p>Aucun NOTAM dans cette liste.</p>';
- volet(g.terr);
+ volet(g.terr);voirMeteo();
  if(!layer)return;layer.clearLayers();drawZones([...g.map,...g.gen,...g.obs]);
  const pos={};D.list.forEach(n=>{if(n.ad&&n.r<=5&&n.lat!=null)pos[n.ad]=[n.lat,n.lon]});
  const pts=D.route.filter(c=>pos[c]);L.polyline(pts.map(c=>pos[c]),{color:'#14263a',dashArray:'8 6'}).addTo(layer);
@@ -208,6 +209,39 @@ db(o=>o.get('z')).then(r=>{SIA_Z=r||null;siaEtat();render()}).catch(siaEtat);
 function fondCarte(){if(!map)return;if(base)base.remove();base=null;if(R.fond!=='none')base=L.tileLayer(R.fond==='topo'?'https://tile.opentopomap.org/{z}/{x}/{y}.png':'https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:17,opacity:R.opf/100,attribution:R.fond==='topo'?'© OpenStreetMap, SRTM · OpenTopoMap (CC-BY-SA)':'© OpenStreetMap'}).addTo(map)}
 let base=null;['fond','opf','opz'].forEach(i=>{$(i).value=R[i];$(i).addEventListener('input',()=>{R[i]=$(i).value;save('reglages',R);i==='opz'?render():fondCarte()})});fondCarte();
 $('gear').onclick=()=>$('prm').hidden=false;$('fermer').onclick=()=>{$('prm').hidden=true;map&&map.invalidateSize()};
+//METEO
+const FIXES='LFBG LFDN LFBH LFBI LFBN LFBU LFBL LFBC LFBD LFBM'.split(' '),COUL=[['Rouge','#d32f2f',200,800],['Ambre','#ef8c00',300,1600],['Jaune','#e8c800',700,3700],['Vert','#2e9d46',1500,5000],['Blanc','#ffffff',2500,8000],['Bleu','#1976d2']];
+function cond(t){const o={v:null,c:null};if(/\bCAVOK\b/.test(t))return{v:9999,c:99999};
+ const vis=[...t.matchAll(/(?:^|\s)(\d{4})(?:NDV|[NS][EW]?|[EW])?(?=\s|$)/g)].map(m=>+m[1]);if(vis.length)o.v=Math.min(...vis);
+ const n=[...t.matchAll(/\b(?:SCT|BKN|OVC|VV)(\d{3})/g)].map(m=>m[1]*100);if(n.length)o.c=Math.min(...n);
+ else if(!/\/\/\/|\bVV/.test(t)&&/\b(NSC|NCD|SKC|FEW\d{3})/.test(t))o.c=99999;return o}
+function couleur({v,c}){let i=0;while(i<5&&!((c!=null&&c<COUL[i][2])||(v!=null&&v<COUL[i][3])))i++;return i===5&&(v==null||c==null)?null:i}
+const quand=(j,h,m,ref)=>{const d=new Date(ref);let t=Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),j,h,m);if(t-ref>15*864e5)t=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()-1,j,h,m);if(ref-t>15*864e5)t=Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,j,h,m);return t};
+function metar(l,now){const m=l.match(/\b(\d\d)(\d\d)(\d\d)Z\b/);if(!m)return null;const corps=l.slice(m.index+7).split(/\s(?:TEMPO|BECMG|NOSIG|RMK)\b/)[0],t=quand(+m[1],+m[2],+m[3],now),o=cond(corps);return{l,t,age:(now-t)/6e4,i:/\bNIL\b/.test(corps)?null:couleur(o)}}
+// pire couleur prevue entre a et b ; null si le TAF ne couvre pas tout le vol
+function taf(txt,a,b){const p=txt.match(/\s(\d\d)(\d\d)\/(\d\d)(\d\d)\s/);if(!p)return null;const deb=quand(+p[1],+p[2],0,a),fin=quand(+p[3],+p[4],0,a);if(a<deb||b>fin)return null;
+ const parts=txt.slice(p.index+p[0].length).split(/\s(?=(?:BECMG|TEMPO|PROB\d\d(?: TEMPO)?|FM\d{6})\s)/);
+ const vus=[],prendre=(o,d,f,tag)=>{if(d<=b&&f>=a){const i=couleur({v:o.v??9999,c:o.c??99999});vus.push({i,tag})}};
+ let cur=cond(parts[0]),depuis=deb;
+ for(const s of parts.slice(1)){const fm=s.match(/^FM(\d\d)(\d\d)(\d\d)/),g=s.match(/(\d\d)(\d\d)\/(\d\d)(\d\d)/);
+  if(fm){const t=quand(+fm[1],+fm[2],+fm[3],a);prendre(cur,depuis,t,'');cur=cond(s);depuis=t;continue}
+  if(!g)return null;const d=quand(+g[1],+g[2],0,a),f=quand(+g[3],+g[4],0,a),o=cond(s),mix={v:o.v??cur.v,c:o.c??cur.c};
+  if(s.startsWith('BECMG')){prendre(cur,depuis,f,'');cur=mix;depuis=d}else prendre(mix,d,f,s.split(' ')[0])}
+ prendre(cur,depuis,fin,'');if(!vus.length)return null;const pire=vus.reduce((x,y)=>y.i<x.i?y:x);return pire}
+//FINMETEO
+let MET=null;
+const puce=i=>`<span style="display:inline-block;width:.9em;height:.9em;border-radius:50%;border:1px solid var(--ink);background:${i==null?'#888':COUL[i][1]}"></span> ${i==null?'Inconnu':COUL[i][0]}`;
+const terrains=()=>[...new Set([...FIXES,...(D?[...D.route,...(D.deg||[])]:[])].filter(Boolean))];
+function voirMeteo(){if(!MET)return;const now=Date.now();let[a,b]=times();if(!a){a=now;b=now+72e5}
+ const ml=MET.metar.split('\n').map(x=>x.trim()).filter(Boolean),tl=MET.taf.split(/\n(?=\S)/);
+ $('minfo').textContent=`Reçu à ${new Date(MET.t).toISOString().slice(11,16)} UTC`;
+ $('mliste').innerHTML=terrains().map(c=>{const m=ml.filter(l=>new RegExp(`^(?:METAR |SPECI )?(?:COR )?${c} `).test(l)).map(l=>metar(l,now)).filter(Boolean).sort((x,y)=>y.t-x.t)[0],
+  tf=tl.find(x=>new RegExp(`^(?:TAF )?(?:AMD |COR )?${c} `).test(x.trim())),p=tf?taf(tf.replace(/\s+/g,' ')+' ',a,b):null,vieux=m&&m.age>90;
+  return `<p><b>${c}</b> · ${puce(m&&!vieux?m.i:null)}${vieux?' (METAR périmé)':''}<br><small>${m?esc(m.l):'Pas de METAR reçu'}</small><br>Pendant le vol : ${p?puce(p.i)+(p.tag?' ('+p.tag+')':''):tf?'TAF hors période ou non lu':'pas de TAF reçu'}${tf?`<br><small>${esc(tf.trim())}</small>`:''}</p>`}).join('')}
+async function chargerMeteo(){if(!R.relais){$('minfo').textContent='Indiquez l’adresse du relais dans les paramètres (⚙️).';return}$('minfo').textContent='Chargement…';
+ try{const r=await fetch(R.relais.replace(/\/$/,'')+'/?ids='+terrains().join(','),{cache:'no-store'});if(!r.ok)throw 0;MET={...await r.json(),t:Date.now()};voirMeteo()}catch(e){MET=null;$('mliste').innerHTML='';$('minfo').textContent='Météo indisponible : consultez la source officielle.'}}
+$('maj').onclick=chargerMeteo;$('relais').value=R.relais||'';$('relais').onchange=()=>{R.relais=$('relais').value.trim();save('reglages',R);chargerMeteo()};
+$('meteo').addEventListener('toggle',()=>{if($('meteo').open&&(!MET||Date.now()-MET.t>3e5))chargerMeteo()});
 $('file').onchange=async e=>{D=null;$('list').innerHTML='';$('sheet').hidden=true;$('pop').hidden=true;try{
  const pdf=await pdfjsLib.getDocument({data:await e.target.files[0].arrayBuffer()}).promise;let txt='';
  for(let p=1;p<=pdf.numPages;p++){const c=await(await pdf.getPage(p)).getTextContent();let y=null;
