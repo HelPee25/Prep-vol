@@ -24,8 +24,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.row{display:fle
 #mw{position:relative}#pop{position:absolute;left:8px;bottom:8px;width:min(300px,calc(100% - 16px));max-height:75%;overflow:auto;z-index:20;background:var(--card);border:2px solid var(--ink);border-radius:6px;font-size:13px}
 #pop>div{padding:6px 8px;border-top:1px solid var(--line)}#pop button{padding:2px 8px}
 #prm{position:fixed;inset:0;z-index:2000;background:var(--bg);overflow:auto;padding:calc(12px + env(safe-area-inset-top,0px)) 12px 12px}#gear{font-size:1.4rem}.ad{border-color:var(--ink)}.ad>summary{font-size:1.1rem;font-weight:700;padding:6px 0}
+.switch{display:flex;margin:10px 0;border:2px solid var(--ink);border-radius:8px;overflow:hidden}.switch button{flex:1;border:0;border-radius:0;font-weight:700;padding:10px}.switch button[aria-pressed=true]{background:var(--ink);color:var(--bg)}#meteo>summary{display:none}
 </style></head><body><main>
-<div class="row" style="justify-content:space-between"><h1>Préparation de vol : NOTAM</h1><button id="gear" aria-label="Paramètres">⚙️</button></div>
+<div class="row" style="justify-content:space-between"><h1>Préparation de vol</h1><button id="gear" aria-label="Paramètres">⚙️</button></div>
+<div class="switch"><button id="tn" aria-pressed="true">NOTAM</button><button id="tm" aria-pressed="false">Météo</button></div>
 <div id="prm" hidden><div class="row" style="justify-content:space-between"><h2>Paramètres</h2><button id="fermer">Fermer</button></div>
 <h3>Carte</h3><div class="row"><label>Fond <select id="fond"><option value="osm">Plan</option><option value="topo">Relief</option><option value="none">Aucun</option></select></label></div>
 <label>Opacité du fond <input type="range" id="opf" min="0" max="100" value="100"></label><br><label>Remplissage des zones <input type="range" id="opz" min="0" max="50" value="5"></label>
@@ -80,9 +82,9 @@ function cite(t,Z){const u=t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toU
  return{k:[...k],complet:complet&&k.size>0}}
 function dedans(p,poly){let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const[a,b]=poly[i],[d,e]=poly[j];if((a>p[0])!==(d>p[0])&&p[1]<(e-b)*(p[0]-a)/(d-a)+b)c=!c}return c}
 //ENDREF
-let SIA_Z=null;
+let SIA_Z=null,siaAlerte=false,page='n';
 const db=f=>new Promise((ok,ko)=>{const o=indexedDB.open('sia',1);o.onupgradeneeded=()=>o.result.createObjectStore('k');o.onerror=ko;o.onsuccess=()=>{const r=f(o.result.transaction('k','readwrite').objectStore('k'));r.onsuccess=()=>ok(r.result);r.onerror=ko}});
-function siaEtat(){const e=SIA_Z&&SIA_Z.eff,vieux=e&&Date.now()-Date.parse(e)>=28*864e5;$('gear').textContent=!e||vieux?'⚙️ !':'⚙️';$('siainfo').innerHTML=e?`Espaces SIA du ${e}${vieux?' : <b>périmés, importez le cycle en cours</b>':''}`:'Espaces SIA non importés : cercles approximatifs.'}
+function siaEtat(){const e=SIA_Z&&SIA_Z.eff,vieux=e&&Date.now()-Date.parse(e)>=28*864e5;siaAlerte=!e||vieux;$('gear').textContent=siaAlerte&&page==='n'?'⚙️ !':'⚙️';$('siainfo').innerHTML=e?`Espaces SIA du ${e}${vieux?' : <b>périmés, importez le cycle en cours</b>':''}`:'Espaces SIA non importés : cercles approximatifs.'}
 function contours(n){const s=supGeo(n);if(s)return s;if(!SIA_Z||!/Q\)[^\n]*?\bQ[ARC]/.test(n.s))return null;const c=cite((n.s.split(/^E\)/m)[1]||'').split(/^F\)/m)[0],SIA_Z.z);
  return c.k.length?{p:c.k.flatMap(k=>SIA_Z.z[k].map(x=>x.pts)),seul:c.complet}:null}
 const DAYS=['DIM','LUN','MAR','MER','JEU','VEN','SAM'],DN='(?:LUN|MAR|MER|JEU|VEN|SAM|DIM)',MOIS=['JAN','FEV','MAR','AVR','MAI','JUN','JUL','AOU','SEP','OCT','NOV','DEC'];
@@ -249,7 +251,7 @@ function voirMeteo(){if(!MET)return;if(terrains().some(c=>!MET.ids.includes(c)))
   return `<p><b>${c}</b> <small>${role(c)?'('+role(c)+')':''}</small> · ${puce(m&&!vieux?m.i:null)}${vieux?' (METAR périmé)':''}<br><small>${m?esc(m.l):'Pas de METAR reçu'}</small><br><small>${!tf?'pas de TAF reçu':p?surligne(p)+(p.hors?'<br><b>TAF hors de votre créneau</b>':p.partiel?'<br><b>Le TAF ne couvre pas tout le vol</b>':''):esc(tf.trim())+'<br><b>Non surligné : '+(a&&b>a?'TAF non lu':'créneau non renseigné')+'</b>'}</small></p>`};
  const ouv=new Set([...$('mliste').querySelectorAll('details[open]')].map(x=>x.dataset.s));
  const volet=(k,titre,l)=>`<details class="ad" data-s="${k}"${ouv.has(k)?' open':''}><summary>${titre} (${l.length})</summary>${l.map(fiche).join('')}</details>`;
- $('mliste').innerHTML=volet('deg','Terrains de dégagement',degs())+(D?volet('nav','Navigation : départ, points tournants, destination',nav()):'<p>Importez un dossier SOFIA pour les terrains de la navigation.</p>');
+ $('mliste').innerHTML=volet('deg','Terrains de dégagement',degs())+(D?volet('nav','Navigation : départ, points tournants, destination',nav()):'<p>Pour les terrains de la navigation, importez un dossier SOFIA sur la page NOTAM.</p>');
  $('res').innerHTML=X?fiche(X):''}
 async function chargerMeteo(){if(!R.relais){$('minfo').textContent='Indiquez l’adresse du relais dans les paramètres (⚙️).';return}$('minfo').textContent='Chargement…';
  const ids=terrains();MET=null;
@@ -261,6 +263,15 @@ $('degs').onchange=()=>majDegs($('degs').value);$('degsdef').onclick=()=>majDegs
 const chercher=()=>{const c=$('cherche').value.trim().toUpperCase();if(!/^[A-Z]{4}$/.test(c)){$('res').textContent='Saisissez un code OACI de 4 lettres.';return}X=c;MET?voirMeteo():chargerMeteo()};
 $('go').onclick=chercher;$('cherche').onkeydown=e=>{if(e.key==='Enter')chercher()};
 $('meteo').addEventListener('toggle',()=>{if($('meteo').open&&(!MET||Date.now()-MET.t>3e5))chargerMeteo()});
+// deux pages : NOTAM et meteo, chacune avec ses parametres
+const pn=document.createElement('div'),pm=document.createElement('div');let recadrer=false;pm.hidden=true;
+{const m=$('manual'),apres=[];for(let e=m.nextElementSibling;e;e=e.nextElementSibling)apres.push(e);m.parentElement.append(pn,pm);apres.forEach(e=>(e.id==='meteo'?pm:pn).append(e))}
+function reglagesDePage(){let s=null;[...$('prm').children].slice(1).forEach(e=>{if(e.tagName==='H3')s=e.textContent==='Météo'?'m':'n';e.hidden=s!==null&&s!==page})}
+function aller(p){page=p;$('file').parentElement.hidden=p!=='n';$('gear').textContent=siaAlerte&&p==='n'?'⚙️ !':'⚙️';pn.hidden=p!=='n';pm.hidden=p!=='m';$('tn').setAttribute('aria-pressed',p==='n');$('tm').setAttribute('aria-pressed',p==='m');$('sheet').hidden=$('pop').hidden=true;
+ if(p==='m'){if(!$('meteo').open)$('meteo').open=true;else if(!MET||Date.now()-MET.t>3e5)chargerMeteo()}
+ else if(map){map.invalidateSize();if(recadrer&&D){const q=D.list.filter(n=>n.lat!=null&&n.r<100).map(n=>[n.lat,n.lon]);if(q.length)map.fitBounds(q);recadrer=false}}}
+$('tn').onclick=()=>aller('n');$('tm').onclick=()=>aller('m');$('gear').addEventListener('click',reglagesDePage);
+$('file').addEventListener('change',()=>{if(page==='m')recadrer=true});
 $('file').onchange=async e=>{D=null;$('list').innerHTML='';$('sheet').hidden=true;$('pop').hidden=true;try{
  const pdf=await pdfjsLib.getDocument({data:await e.target.files[0].arrayBuffer()}).promise;let txt='';
  for(let p=1;p<=pdf.numPages;p++){const c=await(await pdf.getPage(p)).getTextContent();let y=null;
