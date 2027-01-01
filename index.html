@@ -277,7 +277,7 @@ $('file').addEventListener('change',()=>{if(page==='m')recadrer=true});
 const LFBG=[45.658,-0.317],NIV=[[450,'FL210'],[500,'FL180'],[600,'FL140'],[700,'FL100'],[800,'FL065'],[850,'FL050'],[925,'FL025'],[1000,'FL004']];
 const volets=document.createElement('div');pm.append(volets);
 volets.innerHTML=[['vent','Vent à Cognac'],['img','Satellite et radar'],['cog','Coupe météo Cognac (Open-Meteo)'],['rte','Coupe de l’itinéraire (Open-Meteo)'],['win','Tracé sur Windy']].map(([k,t])=>`<details class="ad" id="v-${k}"><summary>${t}</summary><div></div></details>`).join('');
-const corps=k=>$('v-'+k).lastElementChild,etat={vent:'surface',img:'satellite'};
+const corps=k=>$('v-'+k).lastElementChild,etat={vent:'surface',img:'satellite'};let carteVent=null;
 const debut=()=>times()[0]||Date.now(),heure=t=>new Date(Math.round(t/36e5)*36e5).toISOString().slice(0,13),paris=t=>new Date(t).toLocaleTimeString('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'});
 const quandTxt=t=>`${heure(t).slice(8,10)}/${heure(t).slice(5,7)} ${heure(t).slice(11)}:00 UTC (${paris(Date.parse(heure(t)+':00Z'))} à Paris)`;
 const onglets=(k,l)=>`<div class="switch">${l.map(([v,n])=>`<button data-o="${k}:${v}" aria-pressed="${etat[k]===v}">${n}</button>`).join('')}</div>`;
@@ -294,9 +294,16 @@ const km=(a,b)=>Math.hypot((b[0]-a[0])*111,(b[1]-a[1])*111*Math.cos(a[0]*Math.PI
 async function dessine(k){if(!$('v-'+k).open)return;const B=corps(k),t=debut(),fin=times()[1]||t+72e5;
  try{
  if(k==='img'){B.innerHTML=onglets('img',[['satellite','Satellite'],['radar','Radar']])+'<p><small>Images observées, les plus récentes : elles ne montrent pas l’heure future du vol.</small></p>'+carte(etat.img,'surface')}
- else if(k==='vent'){const s=etat.vent,lv=s==='surface'?'surface':'600h';B.innerHTML=onglets('vent',[['surface','Sol'],['fl140','FL140']])+'<p>Chargement…</p>';const[h]=await om([LFBG]);
-  B.lastElementChild.innerHTML=`<b>Cognac, ${quandTxt(t)} : ${vent(h,s==='surface'?'10m':'600hPa',t)}</b>${s==='surface'&&val(h,'wind_gusts_10m',t)!=null?', rafales '+Math.round(val(h,'wind_gusts_10m',t))+' kt':''}<br><small>Valeur du modèle Météo-France, direction d’où vient le vent (vraie).</small>`;
-  B.insertAdjacentHTML('beforeend',`<p><a target="_blank" rel="noopener" href="https://www.windy.com/?arome,${lv==='surface'?'':lv+','}${heure(t).replace('T','-')},${LFBG},8">Ouvrir Windy : AROME à cette heure</a></p>`+carte('wind',lv)+'<p><small>Vérifiez sur cette carte le modèle et l’heure (heure locale).</small></p>')}
+ else if(k==='vent'){const e=etat.vent,sol=e==='surface',niv=sol?'10m':'600hPa',modele=sol?'arome':'aromeFrance';B.innerHTML=onglets('vent',[['surface','Sol'],['fl140','FL140']])+'<p>Chargement…</p>';
+  const pts=[LFBG];for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++)if(x||y)pts.push([LFBG[0]+y*.5,LFBG[1]+x*.7]);
+  const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pts.map(p=>p[0].toFixed(3))}&longitude=${pts.map(p=>p[1].toFixed(3))}&hourly=wind_speed_${niv},wind_direction_${niv}&models=meteofrance_seamless&wind_speed_unit=kn&timezone=UTC&past_days=1&forecast_days=4`);
+  if(!r.ok||etat.vent!==e)throw 0;const H=[].concat(await r.json()).map(x=>x.hourly);
+  B.lastElementChild.innerHTML=`<b>Cognac, ${quandTxt(t)} : ${vent(H[0],niv,t)}</b><br><small>Météo-France (AROME à courte échéance). Flèches : sens du vent ; chiffres : nœuds.</small>`;
+  B.insertAdjacentHTML('beforeend',`<div style="height:360px;z-index:0"></div><p><a target="_blank" rel="noopener" href="https://www.windy.com/?${modele},${sol?'':'600h,'}${heure(t).replace('T','-')},${LFBG},8">Ouvrir Windy : ${sol?'AROME':'AROME-FR, FL140'}, à cette heure</a></p><button data-live="1">Voir la carte Windy (heure actuelle, pas celle du vol)</button>`);
+  const boite=B.querySelector('div[style*="height:360px"]');B.querySelector('[data-live]').onclick=ev=>{ev.target.outerHTML=carte('wind',sol?'surface':'600h').replace('product=arome','product='+modele)};
+  if(window.L&&map){if(carteVent)carteVent.remove();carteVent=L.map(boite,{zoomAnimation:false}).setView(LFBG,7);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(carteVent);
+   H.forEach((h,n)=>{const d=val(h,'wind_direction_'+niv,t),f=val(h,'wind_speed_'+niv,t);if(d==null||f==null)return;L.marker(pts[n],{interactive:false,icon:L.divIcon({className:'',iconSize:[34,36],html:`<div style="text-align:center;color:#0b1f4d;font:700 12px system-ui;text-shadow:0 0 3px #fff"><div style="font-size:22px;line-height:20px;transform:rotate(${d+180}deg)">↑</div>${Math.round(f)}</div>`})}).addTo(carteVent)});
+   L.circleMarker(LFBG,{radius:4,color:'#b0206b'}).addTo(carteVent)}}
  else if(k==='cog'){B.textContent='Chargement…';const[h]=await om([LFBG]),n=Math.min(6,Math.ceil((fin-t)/36e5)+1);B.innerHTML=coupe([...Array(n)].map((x,i)=>({nom:'Cognac',h,t:t+i*36e5})))}
  else if(k==='rte'){const R0=route();if(R0.length<2){B.textContent='Importez un dossier SOFIA sur la page NOTAM.';return}B.textContent='Chargement…';
   const pts=[];R0.forEach((q,i)=>{if(i){const a=R0[i-1];pts.push({nom:'↓',p:[(a.p[0]+q.p[0])/2,(a.p[1]+q.p[1])/2]})}pts.push(q)});
