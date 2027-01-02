@@ -26,6 +26,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:inherit}.row{display:fle
 #prm{position:fixed;inset:0;z-index:2000;background:var(--bg);overflow:auto;padding:calc(12px + env(safe-area-inset-top,0px)) 12px 12px}#gear{font-size:1.4rem}.ad{border-color:var(--ink)}.ad>summary{font-size:1.1rem;font-weight:700;padding:6px 0}
 .switch{display:flex;margin:10px 0;border:2px solid var(--ink);border-radius:8px;overflow:hidden}.switch button{flex:1;border:0;border-radius:0;font-weight:700;padding:10px}.switch button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 [hidden]{display:none!important}
+.leaflet-tooltip.vn{background:none;border:0;box-shadow:none;padding:0;color:#0b1f4d;font:700 11px system-ui;text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff}.leaflet-tooltip.vn::before{display:none}
 </style></head><body><main>
 <div class="row" style="justify-content:space-between"><h1>Préparation de vol</h1><button id="gear" aria-label="Paramètres">⚙️</button></div>
 <div class="switch"><button id="tn" aria-pressed="true">NOTAM</button><button id="tm" aria-pressed="false">Météo</button></div>
@@ -306,7 +307,7 @@ async function dessine(k){if(!$('v-'+k).open)return;const B=corps(k),t=debut(),f
     // fleche tracee en vecteurs, pointee vers ou va le vent
     const a=(d+180)*Math.PI/180,[la,lo]=pts[n],k=Math.cos(la*Math.PI/180),P=(r,g)=>[la+r*Math.cos(g),lo+r*Math.sin(g)/k],bout=P(.22,a);
     L.polyline([P(-.22,a),bout,P(.09,a+.5),bout,P(.09,a-.5)],{color:'#0b1f4d',weight:3,interactive:false}).addTo(carteVent);
-    L.circleMarker(P(-.28,a),{radius:0,opacity:0,interactive:false}).bindTooltip(String(Math.round(f)),{permanent:true,direction:'center'}).addTo(carteVent)});
+    L.circleMarker(P(-.28,a),{radius:0,opacity:0,interactive:false}).bindTooltip(String(Math.round(f)),{permanent:true,direction:'center',className:'vn'}).addTo(carteVent)});
    if(!traces)boite.insertAdjacentHTML('beforebegin','<p><b>Pas de données du modèle pour cette date</b> (d’hier à environ 3 jours).</p>');
    setTimeout(()=>carteVent.invalidateSize(),100);
    L.circleMarker(LFBG,{radius:4,color:'#b0206b'}).addTo(carteVent)}}
