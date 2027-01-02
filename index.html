@@ -295,18 +295,18 @@ async function dessine(k){if(!$('v-'+k).open)return;const B=corps(k),t=debut(),f
  try{
  if(k==='img'){B.innerHTML=onglets('img',[['satellite','Satellite'],['radar','Radar']])+'<p><small>Images observées, les plus récentes : elles ne montrent pas l’heure future du vol.</small></p>'+carte(etat.img,'surface')}
  else if(k==='vent'){const e=etat.vent,sol=e==='surface',niv=sol?'10m':'600hPa',modele=sol?'arome':'aromeFrance';B.innerHTML=onglets('vent',[['surface','Sol'],['fl140','FL140']])+'<p>Chargement…</p>';
-  const pts=[LFBG];for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++)if(x||y)pts.push([LFBG[0]+y*.5,LFBG[1]+x*.7]);
+  const pts=[LFBG];for(let y=-5;y<=4;y++)for(let x=-4;x<=4;x++)if(x||y)pts.push([LFBG[0]+y*.6,LFBG[1]+x*.95]);
   const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pts.map(p=>p[0].toFixed(3))}&longitude=${pts.map(p=>p[1].toFixed(3))}&hourly=wind_speed_${niv},wind_direction_${niv}&models=meteofrance_seamless&wind_speed_unit=kn&timezone=UTC&past_days=1&forecast_days=4`);
   if(!r.ok||etat.vent!==e)throw 0;const H=[].concat(await r.json()).map(x=>x.hourly);
   B.lastElementChild.innerHTML=`<b>Cognac, ${quandTxt(t)} : ${vent(H[0],niv,t)}</b><br><small>Météo-France (AROME à courte échéance). Flèches : sens du vent ; chiffres : nœuds.</small>`;
   B.insertAdjacentHTML('beforeend',`<div style="height:360px;z-index:0"></div><p><a target="_blank" rel="noopener" href="https://www.windy.com/?${modele},${sol?'':'600h,'}${heure(t).replace('T','-')},${LFBG},8">Ouvrir Windy : ${sol?'AROME':'AROME-FR, FL140'}, à cette heure</a></p>`);
   const boite=B.querySelector('div[style*="height:360px"]');
-  if(window.L&&map){if(carteVent)carteVent.remove();carteVent=L.map(boite,{zoomAnimation:false}).setView(LFBG,7);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(carteVent);
+  if(window.L&&map){if(carteVent)carteVent.remove();carteVent=L.map(boite,{zoomAnimation:false}).setView(LFBG,6);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(carteVent);
    let traces=0;H.forEach((h,n)=>{const d=val(h,'wind_direction_'+niv,t),f=val(h,'wind_speed_'+niv,t);if(d==null||f==null)return;traces++;
     // fleche tracee en vecteurs, pointee vers ou va le vent
-    const a=(d+180)*Math.PI/180,[la,lo]=pts[n],k=Math.cos(la*Math.PI/180),P=(r,g)=>[la+r*Math.cos(g),lo+r*Math.sin(g)/k],bout=P(.14,a);
-    L.polyline([P(-.14,a),bout,P(.05,a+.5),bout,P(.05,a-.5)],{color:'#0b1f4d',weight:3,interactive:false}).addTo(carteVent);
-    L.circleMarker(P(-.17,a),{radius:0,opacity:0,interactive:false}).bindTooltip(String(Math.round(f)),{permanent:true,direction:'center'}).addTo(carteVent)});
+    const a=(d+180)*Math.PI/180,[la,lo]=pts[n],k=Math.cos(la*Math.PI/180),P=(r,g)=>[la+r*Math.cos(g),lo+r*Math.sin(g)/k],bout=P(.22,a);
+    L.polyline([P(-.22,a),bout,P(.09,a+.5),bout,P(.09,a-.5)],{color:'#0b1f4d',weight:3,interactive:false}).addTo(carteVent);
+    L.circleMarker(P(-.28,a),{radius:0,opacity:0,interactive:false}).bindTooltip(String(Math.round(f)),{permanent:true,direction:'center'}).addTo(carteVent)});
    if(!traces)boite.insertAdjacentHTML('beforebegin','<p><b>Pas de données du modèle pour cette date</b> (d’hier à environ 3 jours).</p>');
    setTimeout(()=>carteVent.invalidateSize(),100);
    L.circleMarker(LFBG,{radius:4,color:'#b0206b'}).addTo(carteVent)}}
